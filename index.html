@@ -1,0 +1,1414 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#060a0f">
+<title>Jarvis Lernhelfer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@400;500;600&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+/* Layout: eine Spalte; Lernplan von oben nach unten: Prüfungen, Abgaben, Fächer mit Themen */
+:root {
+  --bg: #060a0f; --surface: rgba(12, 20, 29, .78); --surface-solid: #0c141d; --ink: #dce8f1; --muted: #7f93a5; --line: rgba(130, 205, 235, .14);
+  --line-strong: rgba(130, 205, 235, .32); --accent: #66d9f2; --accent-ink: #041016; --accent-soft: rgba(102, 217, 242, .09); --glow: rgba(102, 217, 242, .35);
+  --ok: #62e3ab; --warn: #e9c46d; --bad: #ff7f7f;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 900px; margin: 0 auto; padding-block: 12px 48px; display: grid; gap: 14px }
+header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding-block: 8px }
+.brand { font: 700 22px/1 var(--font-display); letter-spacing: -.01em; margin-right: 8px }
+nav { display: flex; flex-wrap: wrap; gap: 4px }
+nav a { color: var(--ink); text-decoration: none; padding: 6px 10px; border-radius: 8px }
+nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600 }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0 }
+h1 { font-size: 26px } h2 { font-size: 19px } h3 { font-size: 16px }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 10px; min-width: 0 }
+.panel > button { justify-self: start }
+.muted { color: var(--muted) } .small { font-size: 13px }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.between { justify-content: space-between }
+button, .btn { font: 500 14px var(--font-body); background: var(--accent); color: var(--accent-ink); border: 1px solid var(--accent);
+  border-radius: 8px; padding: 7px 13px; cursor: pointer; text-decoration: none; display: inline-block }
+button.ghost, .btn.ghost { background: transparent; color: var(--accent) }
+button.danger { background: transparent; color: var(--bad); border-color: var(--bad) }
+button.small { padding: 3px 9px; font-size: 13px }
+button:disabled { opacity: .5; cursor: default }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+input, select, textarea { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; max-width: 100% }
+select { max-width: 100%; min-width: 0 }
+textarea { width: 100%; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px }
+label { font-weight: 600; font-size: 13px; display: grid; gap: 4px }
+a { color: var(--accent) }
+.list { display: grid }
+.item { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); min-width: 0 }
+.item:first-child { border-top: 0 }
+.item > div { min-width: 0 }
+.item > .row { flex-shrink: 0 }
+.chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap }
+.chip.ok { color: var(--ok); border-color: var(--ok) } .chip.bad { color: var(--bad); border-color: var(--bad) } .chip.warn { color: var(--warn); border-color: var(--warn) }
+.chip.accent { color: var(--accent); border-color: var(--accent) }
+.date { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; display: inline-block; margin-right: 6px }
+.when { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: var(--bg);
+  padding: 10px 16px; border-radius: 10px; max-width: min(560px, calc(100vw - 32px)); z-index: 20; font-size: 14px }
+.notice { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--surface); border-radius: 0 8px 8px 0 }
+.notice.bad { border-color: var(--bad) }
+.flashcard { min-height: 180px; display: grid; place-items: center; text-align: center; font-size: 19px; padding: 24px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--bg); cursor: pointer; user-select: none }
+.flashcard.back { border-color: var(--accent) }
+.steps { margin: 0; padding-left: 20px; display: grid; gap: 4px }
+pre.slide { white-space: pre-wrap; font: 13px/1.5 var(--font-body); background: var(--bg); padding: 10px; border-radius: 8px; margin: 6px 0 0; max-height: 260px; overflow: auto }
+.outdated { opacity: .55 }
+.progress { font-size: 13px; color: var(--muted) }
+details > summary { cursor: pointer }
+.subject { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 8px; min-width: 0 }
+.subject:first-of-type { border-top: 0; padding-top: 0 }
+.topic { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); min-width: 0 }
+.topic.done { opacity: .6 }
+.bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; width: 120px }
+.bar > span { display: block; height: 100%; background: var(--ok) }
+/* Ordnerbaum */
+.tree { display: grid; gap: 2px }
+.node { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 5px 0; min-width: 0 }
+.node .name { min-width: 0; overflow-wrap: anywhere }
+.node input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0 }
+.node .subj { width: 240px; max-width: 100%; padding: 4px 8px; font-size: 13px }
+.children { margin-left: 9px; border-left: 1px dashed var(--line); padding-left: 14px }
+.off .name { color: var(--muted) }
+.kind { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; flex-shrink: 0 }
+.sticky-actions { position: sticky; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; z-index: 5 }
+/* Karteikarte zum Umdrehen */
+.flip { perspective: 1200px; cursor: pointer; user-select: none; outline: none }
+.flip:focus-visible .face { box-shadow: 0 0 0 3px var(--accent) }
+.flip-inner { display: grid; transform-style: preserve-3d; min-height: 240px }
+.flip-inner.flipped { transform: rotateY(180deg) }
+.face { grid-area: 1 / 1; backface-visibility: hidden; -webkit-backface-visibility: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--bg);
+  display: grid; grid-template-rows: auto 1fr auto; gap: 8px; padding: 18px 20px; text-align: center; min-width: 0 }
+.face.back { transform: rotateY(180deg); border-color: var(--accent) }
+.face-label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted) }
+.face-text { align-self: center; font-size: 19px; overflow-wrap: anywhere; white-space: pre-wrap }
+.face-hint { font-size: 12px; color: var(--muted) }
+.answer { justify-content: center } .answer[hidden] { display: none }
+.answer button { min-width: 140px }
+code { font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere }
+button.bad-btn { background: var(--bad); border-color: var(--bad) } button.ok-btn { background: var(--ok); border-color: var(--ok) }
+.bar.wide { width: min(240px, 100%) }
+.node.file .name { font-size: 14px }
+.summary h3 { margin: 14px 0 4px; font-size: 16px } .summary ul { margin: 0; padding-left: 20px; display: grid; gap: 3px }
+@media print { header, nav, .noprint, .toast, #status, .sticky-actions { display: none !important } .panel { border: 0; box-shadow: none; break-inside: auto } body { background: #fff } }
+@media (prefers-reduced-motion: no-preference) { .flip-inner { transition: transform .45s ease } }
+input[type=file] { max-width: 100%; min-width: 0 }
+.subform { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px }
+.subform.highlight { border: 2px solid var(--accent); border-radius: 10px; padding: 12px }
+select.subj { max-width: 100%; min-width: 0 }
+/* ================= HUD-Design: dunkel, eine kühle Akzentfarbe, feine Linien ================= */
+body { background:
+    radial-gradient(1200px 600px at 50% -200px, rgba(102, 217, 242, .10), transparent 70%),
+    linear-gradient(rgba(130, 205, 235, .035) 1px, transparent 1px) 0 0 / 100% 32px,
+    linear-gradient(90deg, rgba(130, 205, 235, .035) 1px, transparent 1px) 0 0 / 32px 100%,
+    var(--bg);
+  background-attachment: fixed; letter-spacing: .005em }
+::selection { background: rgba(102, 217, 242, .3) }
+header { padding-block: 14px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px }
+.brand { display: inline-flex; align-items: center; gap: 10px; font: 500 15px/1 var(--font-mono); letter-spacing: .34em; text-transform: uppercase; color: var(--ink) }
+.brand .core { width: 30px; height: 30px; color: var(--accent); filter: drop-shadow(0 0 6px var(--glow)) }
+.brand small { font-size: 10px; letter-spacing: .2em; color: var(--muted) }
+nav a { font: 500 12px var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); padding: 8px 10px; border-radius: 0; border-bottom: 1px solid transparent }
+nav a:hover { color: var(--ink) }
+nav a[aria-current="page"] { background: none; color: var(--accent); border-bottom-color: var(--accent); box-shadow: 0 6px 12px -10px var(--glow); font-weight: 500 }
+h1 { font-weight: 500; font-size: 27px; letter-spacing: -.01em }
+h2 { font: 500 12px/1.4 var(--font-mono); letter-spacing: .2em; text-transform: uppercase; color: var(--accent) }
+h3 { font-weight: 500; font-size: 17px }
+.panel { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 18px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px) }
+.panel::before, .panel::after { content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; border: 0 solid var(--accent); opacity: .8 }
+.panel::before { top: -1px; left: -1px; border-top-width: 1px; border-left-width: 1px }
+.panel::after { bottom: -1px; right: -1px; border-bottom-width: 1px; border-right-width: 1px }
+button, .btn { font: 500 12px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; background: var(--accent-soft); color: var(--accent);
+  border: 1px solid var(--line-strong); border-radius: 3px; padding: 9px 14px; transition: box-shadow .2s, border-color .2s, background .2s }
+button:hover:not(:disabled), .btn:hover { border-color: var(--accent); box-shadow: 0 0 18px -4px var(--glow); background: rgba(102, 217, 242, .14) }
+button.ghost, .btn.ghost { background: transparent; color: var(--ink); border-color: var(--line) }
+button.ghost:hover:not(:disabled), .btn.ghost:hover { color: var(--accent) }
+button.danger { background: transparent; color: var(--bad); border-color: rgba(255, 127, 127, .4) }
+button.danger:hover:not(:disabled) { border-color: var(--bad); box-shadow: 0 0 16px -6px rgba(255, 127, 127, .5) }
+button.small { padding: 5px 9px; font-size: 11px }
+button.bad-btn { background: rgba(255, 127, 127, .1); color: var(--bad); border-color: rgba(255, 127, 127, .45) }
+button.ok-btn { background: rgba(98, 227, 171, .1); color: var(--ok); border-color: rgba(98, 227, 171, .45) }
+button.bad-btn:hover:not(:disabled) { border-color: var(--bad); box-shadow: 0 0 18px -4px rgba(255, 127, 127, .45); background: rgba(255, 127, 127, .16) }
+button.ok-btn:hover:not(:disabled) { border-color: var(--ok); box-shadow: 0 0 18px -4px rgba(98, 227, 171, .45); background: rgba(98, 227, 171, .16) }
+input, select, textarea { background: rgba(0, 0, 0, .35); border: 1px solid var(--line); border-radius: 3px; color: var(--ink) }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); outline: none }
+select option { background: var(--surface-solid) }
+input::placeholder { color: #5b6d7d }
+label { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted) }
+label input, label select, label textarea { text-transform: none; letter-spacing: normal; font: 14px var(--font-body); color: var(--ink) }
+textarea { font: 13px var(--font-mono) !important }
+a { color: var(--accent); text-underline-offset: 3px; text-decoration-color: rgba(102, 217, 242, .4) }
+.item { border-top-color: var(--line) }
+.date { font: 500 13px var(--font-mono); color: var(--accent); letter-spacing: .02em }
+.when { font-family: var(--font-mono); font-size: 12px }
+.chip { font: 500 10.5px/1.6 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; border-radius: 2px; padding: 1px 7px; color: var(--muted) }
+.chip.ok { background: rgba(98, 227, 171, .07) } .chip.bad { background: rgba(255, 127, 127, .07) } .chip.warn { background: rgba(233, 196, 109, .07) } .chip.accent { background: var(--accent-soft) }
+.notice { background: rgba(233, 196, 109, .05); border-left: 2px solid var(--warn); border-radius: 0 3px 3px 0 }
+.notice.bad { background: rgba(255, 127, 127, .05) }
+.notice.progress { border-left-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-family: var(--font-mono); font-size: 12px; letter-spacing: .04em; position: relative; overflow: hidden }
+.notice.progress::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); margin-right: 10px; vertical-align: 1px }
+.notice.progress::after { content: ""; position: absolute; inset: auto 0 0 0; height: 1px; background: linear-gradient(90deg, transparent, var(--accent), transparent); transform: translateX(-100%) }
+.toast { background: var(--surface-solid); color: var(--ink); border: 1px solid var(--line-strong); border-left: 2px solid var(--accent); border-radius: 3px; box-shadow: 0 10px 40px rgba(0, 0, 0, .5), 0 0 20px -8px var(--glow) }
+.bar { height: 3px; border-radius: 0; background: rgba(130, 205, 235, .12) }
+.bar > span { background: var(--accent); box-shadow: 0 0 10px var(--accent) }
+.subject { border-top-color: var(--line) }
+.subject h3 { color: var(--ink) }
+.topic { background: rgba(0, 0, 0, .22); border-color: var(--line); border-radius: 3px; border-left: 2px solid var(--line-strong); transition: border-color .2s }
+.topic:hover { border-left-color: var(--accent) }
+.topic a[style] { color: var(--ink); text-decoration: none }
+.topic a[style]:hover { color: var(--accent) }
+.kind { font: 500 9.5px/1.6 var(--font-mono); letter-spacing: .12em; border-radius: 2px; color: var(--muted) }
+.children { border-left-color: var(--line-strong) }
+.node input[type=checkbox] { accent-color: var(--accent) }
+.sticky-actions { background: rgba(8, 14, 21, .88); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-color: var(--line-strong); border-radius: 4px; box-shadow: 0 -10px 30px rgba(0, 0, 0, .35) }
+.subform.highlight { border-color: var(--accent); border-radius: 4px; box-shadow: 0 0 24px -10px var(--glow) }
+pre.slide { background: rgba(0, 0, 0, .35); border: 1px solid var(--line); border-radius: 3px; font-family: var(--font-mono); font-size: 12px }
+code { background: rgba(0, 0, 0, .4); border-color: var(--line); border-radius: 2px; font-family: var(--font-mono); color: var(--accent) }
+.face { background: radial-gradient(400px 200px at 50% 0%, rgba(102, 217, 242, .07), transparent 70%), var(--surface-solid); border-color: var(--line-strong); border-radius: 6px }
+.face.back { border-color: var(--accent); box-shadow: 0 0 30px -12px var(--glow) inset, 0 0 24px -12px var(--glow) }
+.face-label { font-family: var(--font-mono); color: var(--accent); letter-spacing: .2em }
+.face-text { font: 400 20px/1.5 var(--font-display) }
+.face-hint { font-family: var(--font-mono); font-size: 11px; letter-spacing: .06em }
+.summary h3 { color: var(--ink); border-left: 2px solid var(--accent); padding-left: 10px }
+.summary ul { color: #c4d3de }
+.summary li::marker { color: var(--accent) }
+.steps li::marker { color: var(--accent); font-family: var(--font-mono) }
+details > summary::marker { color: var(--accent) }
+#sync-btn { font-size: 11px }
+@media (prefers-reduced-motion: no-preference) {
+  .brand .core .spin { transform-origin: 50% 50%; animation: core-spin 14s linear infinite }
+  .brand .core .spin2 { transform-origin: 50% 50%; animation: core-spin 22s linear infinite reverse }
+  .brand .core .pulse { animation: core-pulse 3.2s ease-in-out infinite }
+  .notice.progress::after { animation: scan 1.6s ease-in-out infinite }
+  .panel { animation: rise .35s ease-out both }
+}
+@keyframes core-spin { to { transform: rotate(360deg) } }
+@keyframes core-pulse { 50% { opacity: .45 } }
+@keyframes scan { to { transform: translateX(100%) } }
+@keyframes rise { from { opacity: 0; transform: translateY(4px) } }
+#view { width: 100% }
+.wrap { grid-template-columns: minmax(0, 1fr) } header, nav { min-width: 0 }
+@media (max-width: 560px) { nav { order: 3; width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 0 } nav::-webkit-scrollbar { display: none }
+  nav a { padding: 8px 9px; letter-spacing: .08em; white-space: nowrap } .brand { letter-spacing: .26em } h1 { font-size: 23px } #sync-btn { padding: 6px 9px } }
+@media print { body { background: #fff; color: #000 } .panel { background: #fff; backdrop-filter: none } .panel::before, .panel::after { display: none } h2, .summary li::marker { color: #000 } .summary ul { color: #000 } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#plan" style="text-decoration:none" aria-label="Jarvis, zum Lernplan">
+      <svg class="core" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="currentColor">
+        <circle cx="20" cy="20" r="18" stroke-width="1" opacity=".35"/>
+        <circle class="spin" cx="20" cy="20" r="14.5" stroke-width="1.4" stroke-dasharray="14 6 3 6" />
+        <circle class="spin2" cx="20" cy="20" r="10" stroke-width="1" stroke-dasharray="2 4" opacity=".7"/>
+        <circle class="pulse" cx="20" cy="20" r="4.5" fill="currentColor" stroke="none"/>
+      </svg>
+      <span>Jarvis<br><small>Lernsystem</small></span></a>
+    <nav id="nav">
+      <a href="#plan">Lernplan</a>
+      <a href="#auswahl">Kurse wählen</a>
+      <a href="#termine">Termine</a>
+      <a href="#einstellungen">Einstellungen</a>
+    </nav>
+    <span style="flex:1"></span>
+    <button id="sync-btn" class="ghost" hidden>Mit Moodle synchronisieren</button>
+  </header>
+  <div id="status"></div>
+  <main id="view" class="wrap" style="padding:0"><div class="panel muted">Jarvis lädt …</div></main>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script>
+"use strict";
+// ================================================================== Hilfen
+const $ = (s) => document.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k === "indeterminate") el.indeterminate = !!v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
+  return el;
+}
+let toastTimer;
+function toast(msg, ms = 5000) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, ms); }
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^a-z0-9-]/gi, "");
+function hash(text) {
+  const s = text.replace(/\s+/g, " ").trim().toLowerCase(); let x = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
+  return x.toString(16);
+}
+const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const pad = (n) => String(n).padStart(2, "0");
+const isoLocal = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const fmtDay = (d) => `${DAYS[(d.getDay() + 6) % 7]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+const fmtTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const fmtDT = (d) => `${fmtDay(d)}, ${fmtTime(d)}`;
+function daysUntil(d) {
+  const a = new Date(); a.setHours(0, 0, 0, 0); const b = new Date(d); b.setHours(0, 0, 0, 0);
+  const n = Math.round((b - a) / 864e5); return n === 0 ? "heute" : n === 1 ? "morgen" : n < 0 ? `vor ${-n} Tagen` : `in ${n} Tagen`;
+}
+function ranges(nums) { // [3,4,5,9] -> "3–5, 9"
+  const s = [...new Set(nums)].sort((a, b) => a - b), out = [];
+  for (let i = 0; i < s.length; i++) { let j = i; while (j + 1 < s.length && s[j + 1] === s[j] + 1) j++; out.push(i === j ? `${s[i]}` : `${s[i]}–${s[j]}`); i = j; }
+  return out.join(", ");
+}
+
+// ================================================================== Speicher (IndexedDB) und Zugangsdaten (nur dieser Browser)
+const COLLS = ["nodes", "files", "slides", "topics", "cards", "meta"];
+const Store = {
+  mode: "memory", idb: null, cache: {},
+  async init() {
+    try {
+      this.idb = await new Promise((res, rej) => { const r = indexedDB.open("jarvis", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      this.mode = "idb";
+      for (const c of COLLS) this.cache[c] = (await this._get(c)) || {};
+    } catch (e) { console.warn(e); this.mode = "memory"; for (const c of COLLS) this.cache[c] = {}; }
+  },
+  _get(k) { return new Promise((res, rej) => { const r = this.idb.transaction("kv").objectStore("kv").get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  _put(k, v) { if (this.mode !== "idb") return; return new Promise((res, rej) => { const t = this.idb.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }); },
+  all(coll) { return this.cache[coll] || (this.cache[coll] = {}); },
+  async put(coll, id, data) { const c = { ...data }; delete c.id; this.all(coll)[id] = c; await this._put(coll, this.all(coll)); },
+  async putMany(coll, entries) { for (const [id, data] of entries) { const c = { ...data }; delete c.id; this.all(coll)[id] = c; } await this._put(coll, this.all(coll)); },
+  async replace(coll, entries) { this.cache[coll] = {}; await this.putMany(coll, entries); },
+  async del(coll, id) { delete this.all(coll)[id]; await this._put(coll, this.all(coll)); },
+  async clear() { for (const c of COLLS) { this.cache[c] = {}; await this._put(c, {}); } },
+};
+const Secrets = {
+  get(k) { try { return localStorage.getItem("jarvis-" + k) || ""; } catch { return ""; } },
+  set(k, v) { try { v ? localStorage.setItem("jarvis-" + k, v) : localStorage.removeItem("jarvis-" + k); } catch {} },
+};
+
+// ================================================================== Zustand
+const S = { nodes: {}, remote: [], files: [], slides: {}, topics: [], cards: [], settings: null, calendar: { events: [] }, selection: {}, subjects: {}, summaries: {} };
+const DEFAULT_SETTINGS = { availability: "Mo 18:00-21:00\nDi 18:00-21:00\nMi 18:00-21:00\nDo 18:00-21:00\nFr 18:00-21:00\nSa 10:00-13:00 14:00-17:00\nSo 10:00-13:00",
+  sessionMinutes: 60, examWords: "klausur, prüfung, pruefung, exam", deadlineWords: "abgabe, präsentation, praesentation, presentation, referat, deadline, fällig, due" };
+function loadAll() {
+  const list = (c) => Object.entries(Store.all(c)).map(([id, v]) => ({ id, ...v }));
+  S.nodes = Object.fromEntries(list("nodes").map((n) => [n.id, n]));
+  S.files = list("files"); S.topics = list("topics"); S.cards = list("cards");
+  S.slides = {};
+  for (const ch of list("slides")) (S.slides[ch.fid] ||= []).push(...ch.slides);
+  for (const k in S.slides) S.slides[k].sort((a, b) => a.no - b.no);
+  const meta = Store.all("meta");
+  S.settings = { ...DEFAULT_SETTINGS, ...(meta.settings || {}) };
+  S.calendar = { events: meta.calendar?.events || [] };
+  S.selection = meta.selection || {};
+  S.subjects = meta.subjects || {};
+  S.summaries = meta.summaries || {};
+  S.remote = meta.remote?.files || [];
+}
+async function saveMeta(key) {
+  const val = key === "calendar" ? { events: S.calendar.events } : key === "remote" ? { files: S.remote } : S[key];
+  await Store.put("meta", key, val);
+}
+const fileOf = (id) => S.files.find((f) => f.id === id);
+const unitOf = (f) => (/\.pdf$/i.test(f?.filename || "") ? "S." : "Folie");
+const nameOf = (f) => f?.title || f?.filename || "?";
+
+// ================================================================== Auswahl und Klausur-Zuordnung (vererbt sich auf Unterordner)
+function nodeChain(id) { const out = []; let n = S.nodes[id]; while (n) { out.push(n); n = S.nodes[n.parent]; } return out; }
+function isOn(nodeId) { for (const n of nodeChain(nodeId)) { const s = S.selection[n.id]; if (s && typeof s.on === "boolean") return s.on; } return false; }
+// Jede gewählte Datei gehört über ihren Ordner zu genau einer Klausur (Schlüssel = uid des Klausurtermins)
+function subjectOfNode(nodeId) { for (const n of nodeChain(nodeId)) { const s = S.selection[n.id]; if (s?.exam) return s.exam; } return ""; }
+const rkey = (r) => r.fileurl.split("?")[0];
+function keyOn(remoteKey, node) { const s = S.selection["f:" + remoteKey]; return s && typeof s.on === "boolean" ? s.on : isOn(node); }   // einzelne Datei an/ab, sonst wie ihr Ordner
+const remoteOn = (r) => keyOn(rkey(r), r.node);
+const fileIncluded = (f) => (f.source === "upload" ? true : !!S.nodes[f.node] && keyOn(f.remoteKey, f.node));
+const subjectOfFile = (f) => (f.source === "upload" ? f.exam || "" : subjectOfNode(f.node));
+const examEvent = (key) => S.calendar.events.find((e) => e.uid === key);
+const label = (key) => examEvent(key)?.title || "Klausur (nicht mehr im Kalender)";
+function fileOrderKey(f) { // Reihenfolge wie in Moodle
+  const chain = f.source === "upload" ? [] : nodeChain(f.node).reverse();
+  return chain.map((n) => String(n.order ?? 0).padStart(5, "0")).join(".") + "|" + String(f.order ?? 0).padStart(8, "0") + "|" + f.filename;
+}
+function subjectNames() { // alle Klausuren, denen etwas zugeordnet ist, nach Datum
+  const names = new Set();
+  for (const f of S.files) if (fileIncluded(f) && subjectOfFile(f)) names.add(subjectOfFile(f));
+  for (const r of S.remote) if (remoteOn(r) && subjectOfNode(r.node)) names.add(subjectOfNode(r.node));
+  return [...names].sort((a, b) => (examEvent(a)?.start || "9").localeCompare(examEvent(b)?.start || "9"));
+}
+function examChoices(now = new Date()) { // Klausuren zum Zuordnen: alle kommenden Prüfungen plus bereits zugeordnete
+  const used = new Set(subjectNames());
+  return S.calendar.events.filter((e) => (e.type === "exam" && new Date(e.start) > now) || used.has(e.uid)).sort((a, b) => a.start.localeCompare(b.start));
+}
+function suggestExam(nodeId) { // genau eine kommende Klausur im selben Moodle-Kurs? Dann vorschlagen
+  const course = nodeChain(nodeId).pop();
+  const c = examChoices().filter((e) => e.type === "exam" && e.courseId === course?.id);
+  return c.length === 1 ? c[0].uid : "";
+}
+function nodesOfSubject(key) { // die Ordner, denen du diese Klausur direkt zugeordnet hast
+  return Object.values(S.nodes).filter((n) => S.selection[n.id]?.exam === key && isOn(n.id)).map((n) => n.name);
+}
+function filesOfSubject(name) { return S.files.filter((f) => fileIncluded(f) && subjectOfFile(f) === name).sort((a, b) => fileOrderKey(a).localeCompare(fileOrderKey(b))); }
+function topicsOfSubject(name) {
+  const order = new Map(filesOfSubject(name).map((f, i) => [f.id, i]));
+  return S.topics.filter((t) => !t.archived && order.has(t.fid)).sort((a, b) => order.get(a.fid) - order.get(b.fid) || a.pos - b.pos);
+}
+function examOfSubject(key) { const e = examEvent(key); return e ? { date: new Date(e.start), title: e.title, uid: e.uid } : null; }
+
+// ================================================================== Skripte lesen (PDF, PowerPoint, Text)
+async function extractSlides(file) {
+  const name = file.name.toLowerCase();
+  const buf = await file.arrayBuffer();
+  if (name.endsWith(".pdf")) {
+    if (!window.pdfjsLib) throw new Error("Der PDF-Leser konnte nicht geladen werden.");
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise;
+    const out = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const tc = await (await pdf.getPage(i)).getTextContent();
+      out.push({ no: i, text: tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+\n/g, "\n").trim() });
+    }
+    return out;
+  }
+  if (name.endsWith(".pptx")) {
+    if (!window.JSZip) throw new Error("Der PowerPoint-Leser konnte nicht geladen werden.");
+    const zip = await JSZip.loadAsync(buf);
+    const names = Object.keys(zip.files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => +a.match(/\d+/g).pop() - +b.match(/\d+/g).pop());
+    const out = [];
+    for (const [i, n] of names.entries()) {
+      const xml = new DOMParser().parseFromString(await zip.file(n).async("string"), "application/xml");
+      const paras = [...xml.getElementsByTagNameNS("*", "p")].map((p) => [...p.getElementsByTagNameNS("*", "t")].map((t) => t.textContent).join(""));
+      out.push({ no: i + 1, text: paras.filter((p) => p.trim()).join("\n").trim() });
+    }
+    return out;
+  }
+  if (name.endsWith(".txt") || name.endsWith(".md")) {
+    const text = new TextDecoder().decode(buf);
+    return (text.includes("\n---\n") ? text.split("\n---\n") : [text]).map((t, i) => ({ no: i + 1, text: t.trim() }));
+  }
+  throw new Error(`${file.name}: nur PDF, PPTX, TXT oder MD möglich.`);
+}
+const SUPPORTED = /\.(pdf|pptx|txt|md)$/i;
+
+// ================================================================== KI: Google Gemini (kostenlos), OpenRouter (kostenlos), Ollama (lokal) oder Claude
+const AI_PROVIDERS = {
+  gemini: "Google Gemini (kostenlos)",
+  openrouter: "OpenRouter (kostenlose Modelle)",
+  ollama: "Ollama auf deinem Rechner (kostenlos, offline)",
+  claude: "Claude (kostenpflichtig)",
+};
+const MODEL = "claude-opus-5-5";
+let ai = null, AnthropicSDK = null;
+const aiAvailable = () => !!ai;
+const aiProvider = () => Secrets.get("ai-provider") || (Secrets.get("apikey") ? "claude" : "gemini");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function parseJSONText(text) {
+  const m = String(text || "").replace(/<think>[\s\S]*?<\/think>/g, "").match(/\{[\s\S]*\}/);
+  try { return JSON.parse(m ? m[0] : text); } catch { throw new Error("Die KI-Antwort war unvollständig oder kein gültiges JSON. Bitte nochmal versuchen."); }
+}
+async function httpJSON(url, opts, who) {
+  let r;
+  try { r = await fetch(url, opts); } catch {
+    throw new Error(who === "Ollama" ? "Ollama ist nicht erreichbar. Läuft Ollama, und hast du OLLAMA_ORIGINS gesetzt? (Anleitung unter Einstellungen)" : `${who} ist nicht erreichbar (Internet?).`);
+  }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const msg = d.error?.message || (typeof d.error === "string" ? d.error : "") || r.statusText;
+    const e = new Error(r.status === 401 || r.status === 403 || /api key not valid|invalid api key/i.test(msg) ? `Der ${who}-Schlüssel ist ungültig.` :
+      r.status === 429 ? `${who}: kostenloses Limit erreicht. Warte ein paar Minuten oder bis morgen.` : `${who}-Fehler ${r.status}: ${msg}`);
+    e.status = /api key not valid/i.test(msg) ? 401 : r.status; throw e;
+  }
+  return d;
+}
+async function withRetry(fn) {   // kostenlose Tarife erlauben nur wenige Anfragen pro Minute: kurz warten und nochmal
+  for (let i = 0; ; i++) {
+    try { return await fn(); } catch (e) {
+      if (e.status !== 429 || i >= 3) throw e;
+      setProgress(`Kostenloses Limit pro Minute erreicht, Jarvis wartet ${30 * (i + 1)} Sekunden …`); await sleep(30000 * (i + 1));
+    }
+  }
+}
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
+async function geminiModel(key) {   // neuestes Flash-Modell automatisch wählen, falls keins eingetragen ist
+  const set = Secrets.get("model-gemini"); if (set) return set.replace(/^models\//, "");
+  const d = await httpJSON(`${GEMINI}/models?pageSize=1000`, { headers: { "x-goog-api-key": key } }, "Gemini");
+  const ok = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent")).map((m) => m.name.replace(/^models\//, ""));
+  const ver = (n) => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [, "0"])[1]);
+  const pick = ok.filter((n) => /^gemini-\d+(\.\d+)?-flash$/.test(n)).sort((a, b) => ver(b) - ver(a))[0] ||
+    ok.filter((n) => /^gemini-.*flash/.test(n) && !/lite|image|tts|audio|live/.test(n)).sort((a, b) => ver(b) - ver(a))[0] || ok.find((n) => n.startsWith("gemini"));
+  if (!pick) throw new Error("Für diesen Gemini-Schlüssel wurde kein passendes Modell gefunden.");
+  Secrets.set("auto-model-gemini", pick);
+  return pick;
+}
+async function setupAI() {
+  ai = null;
+  if (window.JARVIS_TEST_AI) { ai = window.JARVIS_TEST_AI; return; }   // nur für Tests
+  const prov = aiProvider();
+  if (prov === "gemini") {
+    const key = Secrets.get("key-gemini"); if (!key) return;
+    let model = null;
+    ai = { name: "Gemini", json: async (prompt) => {
+      model ||= await geminiModel(key);
+      const d = await withRetry(() => httpJSON(`${GEMINI}/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.3 } }) }, "Gemini"));
+      const c = d.candidates?.[0];
+      if (!c) throw new Error("Gemini hat keine Antwort geliefert" + (d.promptFeedback?.blockReason ? ` (blockiert: ${d.promptFeedback.blockReason})` : "") + ".");
+      if (c.finishReason === "MAX_TOKENS") throw new Error("Das Skript ist zu lang für eine Antwort.");
+      return parseJSONText((c.content?.parts || []).filter((x) => !x.thought).map((x) => x.text || "").join(""));
+    } };
+  } else if (prov === "openrouter") {
+    const key = Secrets.get("key-openrouter"); if (!key) return;
+    const model = Secrets.get("model-openrouter") || "openrouter/free";
+    ai = { name: "OpenRouter", json: async (prompt) => {
+      const d = await withRetry(() => httpJSON("https://openrouter.ai/api/v1/chat/completions", { method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + key, "X-Title": "Jarvis Lernplan" },
+        body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature: 0.3 }) }, "OpenRouter"));
+      if (d.error) throw new Error("OpenRouter: " + (d.error.message || "Fehler"));
+      return parseJSONText(d.choices?.[0]?.message?.content);
+    } };
+  } else if (prov === "ollama") {
+    const base = (Secrets.get("ollama-url") || "http://localhost:11434").replace(/\/+$/, "");
+    const set = Secrets.get("model-ollama");
+    ai = { name: "Ollama", json: async (prompt) => {
+      let model = set;
+      if (!model) { const t = await httpJSON(base + "/api/tags", {}, "Ollama"); model = t.models?.[0]?.name; if (!model) throw new Error("In Ollama ist noch kein Modell installiert. Im Terminal: ollama pull qwen3:8b"); }
+      const d = await httpJSON(base + "/api/chat", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model, stream: false, format: "json", messages: [{ role: "user", content: prompt }], options: { num_ctx: 32768, temperature: 0.3 } }) }, "Ollama");
+      return parseJSONText(d.message?.content);
+    } };
+  } else {
+    const key = Secrets.get("apikey"); if (!key) return;
+    try {
+      AnthropicSDK ||= (await import("https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.8.0/+esm")).default;
+      const client = new AnthropicSDK({ apiKey: key, dangerouslyAllowBrowser: true });
+      ai = { name: "Claude", json: async (prompt) => {
+        let r;
+        try {
+          r = await client.beta.messages.create({ model: MODEL, max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+            output_config: { effort: "medium" }, messages: [{ role: "user", content: prompt }] });
+        } catch (e) {
+          const st = e?.status;
+          throw new Error(st === 401 ? "Der Claude-API-Schlüssel ist ungültig." : st === 429 ? "Zu viele Anfragen an Claude, bitte gleich nochmal." :
+            st === 400 && /credit/i.test(e.message) ? "Dein Claude-Guthaben ist aufgebraucht (console.anthropic.com → Billing)." :
+            st ? `Claude-API-Fehler ${st}: ${e.message}` : "Claude ist nicht erreichbar (Internet?).");
+        }
+        if (r.stop_reason === "refusal") throw new Error("Claude hat die Anfrage abgelehnt.");
+        if (r.stop_reason === "max_tokens") throw new Error("Das Skript ist zu lang für eine Antwort. Teile es oder wähle weniger Seiten.");
+        return parseJSONText(r.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+      } };
+    } catch (e) { console.error(e); toast("Die Claude-Bibliothek konnte nicht geladen werden (Internet?)."); }
+  }
+}
+const NEED_AI = "Dafür braucht Jarvis eine KI. Richte sie unter Einstellungen ein, kostenlos z. B. mit Google Gemini.";
+function slidesBlock(f, slides) {
+  const tag = unitOf(f) === "S." ? "seite" : "folie";
+  return slides.filter((s) => s.text.trim()).map((s) => `<${tag} nr="${s.no}" datei="${f.filename}">\n${s.text}\n</${tag}>`).join("\n\n");
+}
+async function aiTopics(subject, f, slides, existingTitles) {
+  const unit = unitOf(f) === "S." ? "Seite" : "Folie";
+  const prompt = `Du hilfst einem dualen Studenten, sich auf die Prüfung "${subject || "unbekannt"}" vorzubereiten.
+Gliedere das Skript unten (Datei: ${f.filename}) in Lernthemen, so wie man sie in einem Lernplan nacheinander abarbeitet.
+Regeln:
+- Jede ${unit} mit Lerninhalt gehört zu genau einem Thema. Organisatorisches (Termine, Literatur, Gliederung) weglassen.
+- Ein Thema ist in 30 bis 120 Minuten lernbar. minutes = geschätzte Lernzeit.
+- summary = 2 bis 3 Sätze: worum es geht und was man danach können muss. Nur Inhalte aus dem Skript.
+- pages = die Nummern (Attribut nr) der ${unit}n, auf denen das Thema steht.
+- Reihenfolge wie im Skript. Titel auf Deutsch, Fachbegriffe wie im Skript.
+${existingTitles.length ? "- Diese Themen gibt es schon. Behalte ihre Titel exakt bei, wenn sie noch passen: " + JSON.stringify(existingTitles) + "\n" : ""}Antworte nur mit JSON in dieser Form:
+{"topics":[{"title":"...","summary":"...","minutes":45,"pages":[3,4,5]}]}
+
+${slidesBlock(f, slides)}`;
+  const data = await ai.json(prompt);
+  const valid = new Set(slides.map((s) => s.no)), out = [];
+  for (const t of data?.topics || []) {
+    const refs = (t.pages || t.slides || []).map(Number).filter((n) => valid.has(n));
+    if (refs.length && t.title) out.push({ title: String(t.title).trim(), summary: String(t.summary || ""), minutes: Math.max(15, Math.min(240, +t.minutes || 45)), slides: refs });
+  }
+  return out;
+}
+function topicsWithoutAI(f, slides) {
+  const refs = slides.filter((s) => s.text.trim()).map((s) => s.no);
+  return refs.length ? [{ title: nameOf(f).replace(/\.\w+$/, ""), summary: "Ganzes Skript (ohne KI nicht weiter aufgeteilt).", minutes: Math.max(30, Math.min(180, refs.length * 4)), slides: refs }] : [];
+}
+async function aiCards(topic, f, slides) {
+  const unit = unitOf(f) === "S." ? "Seite" : "Folie";
+  const prompt = `Du erstellst Karteikarten zum Thema "${topic.title}" aus dem Skript unten.
+Regeln:
+- Jede Karte muss sich vollständig aus genau einer ${unit} belegen lassen. Erfinde nichts.
+- Übernimm Fachbegriffe und Zahlen exakt so wie im Skript.
+- Etwa 1 bis 3 Karten pro inhaltsreicher ${unit}, Titel- und Gliederungsseiten überspringen.
+- Frage kurz und eindeutig, Antwort knapp (höchstens 3 Sätze). Sprache wie im Skript.
+- page = Nummer (nr) der Quell-${unit}.
+Antworte nur mit JSON in dieser Form:
+{"cards":[{"question":"...","answer":"...","page":2}]}
+
+${slidesBlock(f, slides)}`;
+  const data = await ai.json(prompt);
+  return (data?.cards || []).filter((c) => c && c.question && c.answer).map((c) => ({ question: String(c.question), answer: String(c.answer), slide: Number(c.page ?? c.slide) }));
+}
+async function aiSummary(examTitle, f, slides) {
+  const unit = unitOf(f) === "S." ? "Seite" : "Folie";
+  const prompt = `Du schreibst für einen dualen Studenten eine ausführliche Lern-Zusammenfassung des Skripts unten (Datei: ${f.filename}) für die Prüfung "${examTitle}".
+Regeln:
+- Gliedere nach den Inhalten des Skripts, in seiner Reihenfolge. Organisatorisches (Termine, Literatur) weglassen.
+- Pro Abschnitt: heading = kurze Überschrift, points = 3 bis 8 Stichpunkte in ganzen, prüfungsrelevanten Sätzen (Definitionen, Zusammenhänge, Formeln, Aufzählungen), pages = Nummern (nr) der ${unit}n.
+- Nur Inhalte aus dem Skript, nichts erfinden. Fachbegriffe und Zahlen exakt übernehmen. Sprache wie im Skript.
+Antworte nur mit JSON in dieser Form:
+{"sections":[{"heading":"...","points":["...","..."],"pages":[3,4]}]}
+
+${slidesBlock(f, slides)}`;
+  const data = await ai.json(prompt);
+  const valid = new Set(slides.map((s) => s.no));
+  return (data?.sections || []).filter((x) => x && x.heading).map((x) => ({ heading: String(x.heading), points: (x.points || []).map(String).filter(Boolean),
+    pages: (x.pages || []).map(Number).filter((n) => valid.has(n)) }));
+}
+async function buildSummary(key, progress) {
+  if (!aiAvailable()) throw new Error(NEED_AI);
+  const sum = S.summaries[key] ||= { parts: {} };
+  const files = filesOfSubject(key).filter((f) => sum.parts[f.id]?.version !== f.version);
+  for (const [i, f] of files.entries()) {
+    progress(`Fasse ${nameOf(f)} zusammen (${i + 1}/${files.length}) …`);
+    sum.parts[f.id] = { version: f.version, sections: await aiSummary(label(key), f, S.slides[f.id] || []) };
+    sum.at = new Date().toISOString(); await saveMeta("summaries");
+  }
+  return files.length;
+}
+const NUM_WORDS = { eins: "1", eine: "1", ein: "1", zwei: "2", drei: "3", vier: "4", "fünf": "5", sechs: "6", sieben: "7", acht: "8", neun: "9", zehn: "10", elf: "11", "zwölf": "12",
+  one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12" };
+function numbers(text) {
+  const out = new Set((text.match(/\d+(?:[.,]\d+)?/g) || []).map((n) => n.replace(",", ".")));
+  for (const w of text.toLowerCase().match(/[a-zäöüß]+/g) || []) if (NUM_WORDS[w]) out.add(NUM_WORDS[w]);
+  return out;
+}
+function checkCard(answer, slide) { // Quellencheck: jede Zahl der Antwort muss auf der Seite stehen
+  const on = numbers(slide); const miss = [...numbers(answer)].filter((n) => !on.has(n));
+  return miss.length ? { status: "pruefen", note: "Zahl nicht im Skript gefunden: " + miss.join(", ") } : { status: "aktuell", note: "" };
+}
+
+// ================================================================== Skripte, Themen, Karten
+async function saveSlides(fid, slides, oldChunks) {
+  const entries = []; let chunk = [], size = 0, n = 0;
+  for (const s of slides) {
+    const item = { no: s.no, text: s.text, hash: hash(s.text) }, sz = JSON.stringify(item).length;
+    if (size + sz > 400000 && chunk.length) { entries.push([`${fid}_${n++}`, { fid, slides: chunk }]); chunk = []; size = 0; }
+    chunk.push(item); size += sz;
+  }
+  if (chunk.length) entries.push([`${fid}_${n++}`, { fid, slides: chunk }]);
+  for (let i = n; i < oldChunks; i++) delete Store.all("slides")[`${fid}_${i}`];
+  await Store.putMany("slides", entries);
+  S.slides[fid] = slides.map((s) => ({ no: s.no, text: s.text, hash: hash(s.text) }));
+  return n;
+}
+// Speichert ein neues/geändertes Skript und markiert Karten der alten Version als veraltet
+async function ingestFile(file, meta) {
+  const slides = await extractSlides(file);
+  if (!slides.some((s) => s.text.trim())) throw new Error(`${file.name}: kein Text gefunden (eingescannte Seiten enthalten nur Bilder).`);
+  let f = meta.remoteKey ? S.files.find((x) => x.remoteKey === meta.remoteKey) : S.files.find((x) => x.source === "upload" && x.exam === meta.exam && x.filename === file.name);
+  const isNew = !f;
+  if (f && slides.length === (S.slides[f.id] || []).length && slides.every((s, i) => hash(s.text) === S.slides[f.id][i].hash)) {
+    Object.assign(f, meta); await Store.put("files", f.id, f); return { status: "unverändert", file: f, outdated: 0 };
+  }
+  if (!f) { f = { id: uid(), version: 0, chunks: 0 }; S.files.push(f); }
+  Object.assign(f, meta, { filename: file.name, version: f.version + 1, uploadedAt: new Date().toISOString(), nSlides: slides.length, topicsDone: false });
+  f.chunks = await saveSlides(f.id, slides, f.chunks || 0);
+  await Store.put("files", f.id, f);
+  const changed = [];
+  for (const c of S.cards) if (c.fid === f.id && c.version < f.version && c.status !== "veraltet") {
+    c.status = "veraltet"; c.note = "Das Skript wurde durch eine neue Version ersetzt."; changed.push([c.id, c]);
+  }
+  if (changed.length) await Store.putMany("cards", changed);
+  return { status: isNew ? "neu" : "geändert", file: f, outdated: changed.length };
+}
+async function analyzeFile(f) { // KI-Scan: Themen mit Zusammenfassung und Seiten
+  const slides = S.slides[f.id] || [];
+  const existing = S.topics.filter((t) => t.fid === f.id && !t.archived);
+  const found = aiAvailable() ? await aiTopics(label(subjectOfFile(f)), f, slides, existing.map((t) => t.title)) : topicsWithoutAI(f, slides);
+  const keep = new Set(), entries = [];
+  for (const [pos, t] of found.entries()) {
+    let row = S.topics.find((x) => x.fid === f.id && x.title === t.title);
+    if (!row) { row = { id: uid(), fid: f.id, done: false }; S.topics.push(row); }
+    Object.assign(row, { title: t.title, summary: t.summary, minutes: t.minutes, slides: t.slides, pos, archived: false });
+    keep.add(row.id); entries.push([row.id, row]);
+  }
+  for (const t of existing) if (!keep.has(t.id)) { t.archived = true; entries.push([t.id, t]); }
+  await Store.putMany("topics", entries);
+  f.topicsDone = true; f.topicsByAI = aiAvailable(); await Store.put("files", f.id, f);
+}
+async function generateCards(topic) {
+  if (!aiAvailable()) throw new Error(NEED_AI);
+  const f = fileOf(topic.fid);
+  const slides = (S.slides[f.id] || []).filter((s) => topic.slides.includes(s.no));
+  const raw = await aiCards(topic, f, slides);
+  for (const c of S.cards.filter((c) => c.topicId === topic.id && c.status === "veraltet")) delete Store.all("cards")[c.id];
+  S.cards = S.cards.filter((c) => !(c.topicId === topic.id && c.status === "veraltet"));
+  let created = 0, skipped = 0; const entries = [];
+  for (const c of raw) {
+    const s = slides.find((x) => x.no === c.slide);
+    if (!s) { skipped++; continue; }   // Quelle gehört nicht zum Thema
+    const chk = checkCard(c.answer, s.text);
+    const card = { id: uid(), topicId: topic.id, fid: f.id, slide: s.no, version: f.version, hash: s.hash, question: c.question.trim(), answer: c.answer.trim(), status: chk.status, note: chk.note, createdAt: new Date().toISOString() };
+    S.cards.push(card); entries.push([card.id, card]); created++;
+  }
+  await Store.putMany("cards", entries);
+  return { created, skipped };
+}
+async function cardsForSubject(key, progress) {
+  if (!aiAvailable()) throw new Error(NEED_AI);
+  const todo = topicsOfSubject(key).filter((t) => !S.cards.some((c) => c.topicId === t.id && c.status !== "veraltet"));
+  let n = 0; for (const [i, t] of todo.entries()) { progress(`Karteikarten für „${t.title}“ (${i + 1}/${todo.length}) …`); n += (await generateCards(t)).created; }
+  return n;
+}
+const needsScan = (f) => !f.topicsDone || (aiAvailable() && !f.topicsByAI);
+// Lernplan einer Klausur: alle neuen/geänderten Skripte durch die KI, veraltete Karten neu erzeugen
+async function buildSubjectPlan(name, progress) {
+  const files = filesOfSubject(name).filter(needsScan);
+  for (const [i, f] of files.entries()) { progress(`${label(name)}: lese ${nameOf(f)} (${i + 1}/${files.length}) …`); await analyzeFile(f); }
+  if (aiAvailable()) for (const t of topicsOfSubject(name)) if (S.cards.some((c) => c.topicId === t.id && c.status === "veraltet")) {
+    progress(`Erzeuge Karten für „${t.title}“ neu …`); await generateCards(t);
+  }
+  return files.length;
+}
+
+// ================================================================== Moodle (Schnittstelle der Moodle-App)
+const Moodle = {
+  url() { return Secrets.get("moodle-url"); },
+  token() { return Secrets.get("moodle-token"); },
+  connected() { return !!(this.url() && this.token()); },
+  normalize(url) {
+    url = (url || "").trim(); if (!url) throw new Error("Bitte die Moodle-Adresse eintragen.");
+    if (!/^https?:\/\//.test(url)) url = "https://" + url;
+    return url.replace(/\/(login\/index\.php|my\/?|index\.php)?$/, "").replace(/\/+$/, "");
+  },
+  async post(url, params) {
+    let r;
+    try { r = await fetch(url, { method: "POST", body: new URLSearchParams(params) }); }
+    catch { throw new Error("Moodle ist nicht erreichbar. Stimmt die Adresse? Falls ja, blockiert deine Uni den Zugriff aus dem Browser."); }
+    try { return await r.json(); } catch { throw new Error("Moodle hat keine gültige Antwort geschickt. Stimmt die Adresse?"); }
+  },
+  async login(url, username, password) {
+    url = this.normalize(url);
+    const d = await this.post(url + "/login/token.php", { username, password, service: "moodle_mobile_app" });
+    if (d.token) return this.save(url, d.token);
+    throw new Error({ invalidlogin: "Benutzername oder Passwort falsch. Meldest du dich über einen Uni-Login (SSO, Microsoft) an? Dann nimm den Weg mit dem Token.",
+      enablewsdescription: "Deine Uni hat die Moodle-Schnittstelle ausgeschaltet. Lade die Skripte dann unter „Kurse wählen“ von Hand hoch.",
+      servicenotavailable: "Deine Uni hat den Moodle-App-Dienst nicht freigegeben. Lade die Skripte dann unter „Kurse wählen“ von Hand hoch." }[d.errorcode] || d.error || "Anmeldung fehlgeschlagen.");
+  },
+  async save(url, token) {
+    Secrets.set("moodle-url", this.normalize(url)); Secrets.set("moodle-token", token.trim());
+    try { return await this.call("core_webservice_get_site_info"); } catch (e) { Secrets.set("moodle-token", ""); throw e; }
+  },
+  disconnect() { Secrets.set("moodle-token", ""); },
+  async call(fn, params = {}) {
+    const flat = { wstoken: this.token(), wsfunction: fn, moodlewsrestformat: "json" };
+    const walk = (k, v) => { if (v && typeof v === "object") for (const [i, x] of Object.entries(v)) walk(`${k}[${i}]`, x); else flat[k] = v; };
+    for (const [k, v] of Object.entries(params)) walk(k, v);
+    const d = await this.post(this.url() + "/webservice/rest/server.php", flat);
+    if (d && d.exception) {
+      if (["invalidtoken", "accessexception"].includes(d.errorcode)) throw new Error("Das Moodle-Token ist ungültig oder abgelaufen. Bitte unter Einstellungen neu verbinden.");
+      throw new Error(`${fn}: ${d.message || d.errorcode}`);
+    }
+    return d;
+  },
+  async download(fileurl, filename) {
+    const u = fileurl + (fileurl.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(this.token());
+    let r; try { r = await fetch(u); } catch { throw new Error(`${filename}: Download aus dem Browser blockiert.`); }
+    if (!r.ok || (r.headers.get("content-type") || "").includes("application/json")) throw new Error(`${filename}: Download fehlgeschlagen.`);
+    const b = await r.blob();
+    return new File([b], filename, { type: /\.pdf$/i.test(filename) ? "application/pdf" : b.type });
+  },
+};
+
+// Ordnerbaum wie in Moodle: Kurs → Abschnitt → Ordner → Unterordner → Datei
+function buildTree(mc, contents, courseOrder) {
+  const nodes = [], files = [], seen = new Set();
+  const cid = "c" + mc.id;
+  nodes.push({ id: cid, parent: null, kind: "course", name: mc.fullname || mc.shortname, moodleId: mc.id, order: courseOrder });
+  for (const [si, sec] of contents.entries()) {
+    const sid = `${cid}-s${sec.id ?? si}`;
+    nodes.push({ id: sid, parent: cid, kind: "section", name: sec.name || `Abschnitt ${si}`, order: si });
+    for (const [mi, mod] of (sec.modules || []).entries()) {
+      const fc = (mod.contents || []).filter((c) => c.type === "file" && SUPPORTED.test(c.filename || ""));
+      if (!fc.length) continue;
+      let parent = sid;
+      if (mod.modname === "folder" || fc.length > 1) {
+        parent = `${cid}-m${mod.id ?? `${si}_${mi}`}`;
+        nodes.push({ id: parent, parent: sid, kind: "folder", name: mod.name || "Ordner", order: mi });
+      }
+      for (const [ci, c] of fc.entries()) {
+        let p = parent, path = "";
+        for (const part of (c.filepath || "/").split("/").filter(Boolean)) {
+          path += "/" + part; const did = `${parent}-d${hash(path)}`;
+          if (!seen.has(did)) { seen.add(did); nodes.push({ id: did, parent: p, kind: "dir", name: part, order: 0 }); }
+          p = did;
+        }
+        files.push({ node: p, filename: c.filename, fileurl: c.fileurl, timemodified: c.timemodified || 0, order: mi * 1000 + ci,
+          title: mod.modname !== "folder" && fc.length === 1 && mod.name ? mod.name : "" });
+      }
+    }
+  }
+  return { nodes, files };
+}
+
+async function syncMoodle(progress = setProgress) {
+  const rep = { neu: 0, geändert: 0, unverändert: 0, veraltet: 0, termine: 0, kurse: 0, fehler: [] };
+  const info = await Moodle.call("core_webservice_get_site_info");
+  progress("Lade Kursliste …");
+  const courses = await Moodle.call("core_enrol_get_users_courses", { userid: info.userid });
+  rep.kurse = courses.length;
+  const nodes = [], remote = [];
+  for (const [i, mc] of courses.entries()) {
+    progress(`Lese Ordnerstruktur ${i + 1}/${courses.length}: ${mc.fullname} …`);
+    try { const t = buildTree(mc, await Moodle.call("core_course_get_contents", { courseid: mc.id }), i); nodes.push(...t.nodes); remote.push(...t.files); }
+    catch (e) { rep.fehler.push(e.message); }
+  }
+  // Baum ersetzen; die Auswahl hängt an den Ordner-IDs und bleibt erhalten
+  await Store.replace("nodes", nodes.map((n) => [n.id, n]));
+  S.nodes = Object.fromEntries(nodes.map((n) => [n.id, n]));
+  S.remote = remote; await saveMeta("remote");
+  // Nur Dateien aus gewählten Ordnern laden, und nur wenn sie neu oder geändert sind (timemodified)
+  const wanted = remote.filter(remoteOn);
+  for (const [i, r] of wanted.entries()) {
+    const remoteKey = r.fileurl.split("?")[0];
+    const known = S.files.find((f) => f.remoteKey === remoteKey);
+    if (known && known.timemodified === r.timemodified) {
+      if (known.node !== r.node || known.order !== r.order || known.title !== r.title) { Object.assign(known, { node: r.node, order: r.order, title: r.title }); await Store.put("files", known.id, known); }
+      rep.unverändert++; continue;
+    }
+    try {
+      progress(`Lade ${r.filename} (${i + 1}/${wanted.length}) …`);
+      const res = await ingestFile(await Moodle.download(r.fileurl, r.filename), { remoteKey, timemodified: r.timemodified, node: r.node, order: r.order, title: r.title, source: "moodle" });
+      rep[res.status]++; rep.veraltet += res.outdated;
+    } catch (e) { rep.fehler.push(e.message); }
+  }
+  try { rep.termine = await syncMoodleCalendar(courses); } catch (e) { rep.fehler.push("Kalender: " + e.message); }
+  S.settings.lastSync = new Date().toISOString(); await saveMeta("settings");
+  return rep;
+}
+function classify(title, modulename) {
+  const t = (title || "").toLowerCase();
+  const words = (k) => S.settings[k].split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
+  if (words("examWords").some((w) => t.includes(w))) return "exam";
+  if (["assign", "workshop"].includes(modulename) || words("deadlineWords").some((w) => t.includes(w))) return "deadline";
+  return "other";
+}
+async function syncMoodleCalendar(courses) {
+  const now = Math.floor(Date.now() / 1000);
+  const d = await Moodle.call("core_calendar_get_calendar_events", {
+    events: { courseids: courses.map((c) => c.id) }, options: { userevents: 1, siteevents: 1, timestart: now - 86400, timeend: now + 365 * 86400 } });
+  const old = new Map(S.calendar.events.map((e) => [e.uid, e]));
+  const keep = S.calendar.events.filter((e) => !e.uid.startsWith("moodle-"));
+  for (const ev of d.events || []) {
+    const uid = "moodle-" + ev.id, prev = old.get(uid);
+    const start = new Date(ev.timestart * 1000), end = new Date((ev.timestart + Math.max(ev.timeduration || 0, 3600)) * 1000);
+    keep.push({ uid, title: ev.name || "Termin", course: courses.find((c) => c.id === ev.courseid)?.fullname || "", start: isoLocal(start), end: isoLocal(end),
+      type: prev?.userType || classify(ev.name, ev.modulename), userType: prev?.userType, courseId: ev.courseid > 1 ? "c" + ev.courseid : null });
+  }
+  S.calendar.events = keep.sort((a, b) => a.start.localeCompare(b.start));
+  await saveMeta("calendar");
+  return (d.events || []).length;
+}
+
+// ================================================================== Weitere Kalender (.ics)
+function parseDT(value, params) {
+  value = value.trim();
+  const y = +value.slice(0, 4), mo = +value.slice(4, 6) - 1, d = +value.slice(6, 8);   // Datum nur aus YYYYMMDD: 03.02. bleibt 3. Februar
+  if (params.includes("VALUE=DATE") || value.length === 8) return new Date(y, mo, d);
+  const H = +value.slice(9, 11), M = +value.slice(11, 13), Sx = +value.slice(13, 15);
+  return value.endsWith("Z") ? new Date(Date.UTC(y, mo, d, H, M, Sx)) : new Date(y, mo, d, H, M, Sx);
+}
+function parseICS(text) {
+  const lines = [];
+  for (const raw of text.replace(/\r\n/g, "\n").split("\n")) { if (/^[ \t]/.test(raw) && lines.length) lines[lines.length - 1] += raw.slice(1); else lines.push(raw); }
+  const un = (v) => v.replace(/\\n/gi, "\n").replace(/\\,/g, ",").replace(/\\;/g, ";").replace(/\\\\/g, "\\");
+  const events = []; let cur = null;
+  for (const line of lines) {
+    if (line === "BEGIN:VEVENT") { cur = {}; continue; }
+    if (line === "END:VEVENT") { if (cur?.start) { cur.end ||= new Date(cur.start.getTime() + 36e5); cur.uid ||= cur.start.toISOString() + cur.title; events.push(cur); } cur = null; continue; }
+    if (!cur || !line.includes(":")) continue;
+    const i = line.indexOf(":"); const [name, ...ps] = line.slice(0, i).split(";"); const value = line.slice(i + 1), params = ps.join(";");
+    switch (name.toUpperCase()) {
+      case "UID": cur.uid = value.trim(); break;
+      case "SUMMARY": cur.title = un(value.trim()); break;
+      case "CATEGORIES": cur.category = un(value.trim()); break;
+      case "DTSTART": cur.start = parseDT(value, params); break;
+      case "DTEND": cur.end = parseDT(value, params); break;
+    }
+  }
+  return events;
+}
+async function importICS(text) {
+  const evs = parseICS(text);
+  if (!evs.length) throw new Error("In der Datei wurden keine Termine gefunden.");
+  const old = new Map(S.calendar.events.map((e) => [e.uid, e]));
+  const rest = S.calendar.events.filter((e) => !e.ics);
+  for (const ev of evs) {
+    const prev = old.get("ics-" + ev.uid);
+    rest.push({ uid: "ics-" + ev.uid, ics: true, title: ev.title || "Termin", course: ev.category || "", start: isoLocal(ev.start), end: isoLocal(ev.end),
+      type: prev?.userType || classify(ev.title, ""), userType: prev?.userType, courseId: null });
+  }
+  S.calendar.events = rest.sort((a, b) => a.start.localeCompare(b.start)); await saveMeta("calendar");
+  return evs.length;
+}
+
+// ================================================================== Lernplan pro Fach bis zur jeweiligen Prüfung
+function parseAvailability(text) {
+  const av = {};
+  for (const line of text.split("\n")) {
+    const parts = line.trim().split(/\s+/); const d = DAYS.indexOf((parts[0] || "").slice(0, 2).replace(/^./, (c) => c.toUpperCase()));
+    if (d < 0) continue;
+    av[d] = parts.slice(1).map((p) => p.split("-")).filter((r) => r.length === 2 && /^\d{1,2}:\d{2}$/.test(r[0]) && /^\d{1,2}:\d{2}$/.test(r[1]));
+  }
+  return av;
+}
+function freeSlots(start, end, av, busy, minutes) {
+  const slots = []; const day = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  while (day <= end) {
+    for (const [a, b] of av[(day.getDay() + 6) % 7] || []) {
+      const [ah, am] = a.split(":").map(Number), [bh, bm] = b.split(":").map(Number);
+      let s = new Date(day.getFullYear(), day.getMonth(), day.getDate(), ah, am), e = new Date(day.getFullYear(), day.getMonth(), day.getDate(), bh, bm);
+      if (s < start) s = start; if (e > end) e = end; if (e <= s) continue;
+      let pieces = [[s, e]];
+      for (const [bs, be] of busy) {
+        const nxt = [];
+        for (const [ps, pe] of pieces) { if (be <= ps || bs >= pe) { nxt.push([ps, pe]); continue; } if (bs > ps) nxt.push([ps, bs]); if (be < pe) nxt.push([be, pe]); }
+        pieces = nxt;
+      }
+      for (const [ps, pe] of pieces) { let cur = ps; while (pe - cur >= 15 * 6e4) { const n = new Date(Math.min(+pe, +cur + minutes * 6e4)); slots.push([cur, n]); cur = n; } }
+    }
+    day.setDate(day.getDate() + 1);
+  }
+  return slots.sort((x, y) => x[0] - y[0]);
+}
+function buildPlan(now = new Date()) {
+  now = new Date(now); now.setSeconds(0, 0); now.setMinutes(Math.ceil(now.getMinutes() / 15) * 15);
+  const queues = new Map(), exams = new Map(), noExam = [];
+  for (const name of subjectNames()) {
+    const open = topicsOfSubject(name).filter((t) => !t.done);
+    if (!open.length) continue;
+    const ex = examOfSubject(name, now);
+    if (!ex || ex.date <= now) { noExam.push(name); continue; }
+    exams.set(name, ex.date); queues.set(name, open.map((t) => ({ topic: t, rest: t.minutes })));
+  }
+  const sessions = [];
+  if (queues.size) {
+    const last = new Date(Math.max(...exams.values()));
+    const busy = S.calendar.events.filter((e) => e.type !== "deadline").map((e) => [new Date(e.start), new Date(e.end)]);
+    for (const [s, e] of freeSlots(now, last, parseAvailability(S.settings.availability), busy, Math.max(15, +S.settings.sessionMinutes || 60))) {
+      const cands = [...queues.keys()].filter((c) => queues.get(c).length && e <= exams.get(c));
+      if (!cands.length) continue;
+      const c = cands.sort((a, b) => exams.get(a) - exams.get(b))[0];   // Fach mit der frühesten Prüfung zuerst
+      const item = queues.get(c)[0]; const len = Math.min(item.rest, Math.round((e - s) / 6e4));
+      sessions.push({ subject: c, topic: item.topic, start: s, end: new Date(+s + len * 6e4) });
+      item.rest -= len; if (item.rest <= 0) queues.get(c).shift();
+    }
+  }
+  const unplanned = new Map(); for (const [c, q] of queues) if (q.length) unplanned.set(c, q.map((i) => i.topic));
+  return { sessions, unplanned, noExam };
+}
+
+// ================================================================== Ansichten
+let busyOp = false;
+function setProgress(msg) { $("#status").replaceChildren(msg ? h("div", { class: "notice progress" }, msg) : ""); }
+async function run(label, fn) {
+  if (busyOp) return toast("Moment, Jarvis arbeitet noch.");
+  busyOp = true; setProgress(label);
+  try { await fn(); } catch (e) { console.error(e); toast(e.message || String(e), 9000); }
+  finally { busyOp = false; setProgress(""); render(); }
+}
+const chipFor = (st) => h("span", { class: "chip " + ({ aktuell: "ok", veraltet: "bad", pruefen: "warn", gemeldet: "warn" }[st] || "") }, { aktuell: "aktuell", veraltet: "veraltet", pruefen: "prüfen", gemeldet: "gemeldet" }[st] || st);
+const TYPE_LABEL = { exam: "Prüfung", deadline: "Abgabe / Präsentation", other: "Sonstiger Termin" };
+
+// ---------- Lernplan
+function viewPlan() {
+  const now = new Date(), out = [];
+  if (!Moodle.connected() && !S.files.length) {
+    out.push(h("section", { class: "panel" }, h("h1", {}, "Willkommen bei Jarvis"),
+      h("p", { style: "margin:0" }, "Jarvis holt deine Skripte aus Moodle, baut für jede Klausur einen Lernplan und erstellt Karteikarten mit Seitenangabe."),
+      h("ol", { class: "steps" },
+        h("li", {}, "Unter Einstellungen mit Moodle verbinden und eine KI einrichten (kostenlos z. B. mit Google Gemini)."),
+        h("li", {}, "Unter Kurse wählen die Ordner anhaken, die für dich zählen, und jeweils der passenden Klausur zuordnen."),
+        h("li", {}, "Hier im Lernplan pro Klausur „Lernplan erstellen“ klicken. Jarvis liest die Skripte und verteilt die Themen bis zur Prüfung.")),
+      h("div", {}, h("a", { class: "btn", href: "#einstellungen" }, "Mit Moodle verbinden"))));
+    return out;
+  }
+  const plan = buildPlan(now), names = subjectNames();
+  // 1) Prüfungen mit den zugeordneten Kursen
+  const exams = S.calendar.events.filter((e) => e.type === "exam" && new Date(e.start) > now);
+  out.push(h("section", { class: "panel" }, h("h1", {}, "Prüfungen"),
+    exams.length ? h("div", { class: "list" }, ...exams.map((e) => { const nodes = nodesOfSubject(e.uid), up = S.files.filter((f) => f.source === "upload" && f.exam === e.uid).length;
+      return h("div", { class: "item" },
+        h("div", {}, h("span", { class: "date" }, fmtDT(new Date(e.start))), h("strong", {}, e.title),
+          h("div", { class: "muted small" }, nodes.length || up ? "Zugeordnet: " + [...nodes, ...(up ? [`${up} hochgeladene Skripte`] : [])].join(", ") :
+            h("span", {}, "noch keine Kurse zugeordnet · ", h("a", { href: "#auswahl" }, "zuordnen")))),
+        h("span", { class: "when" }, daysUntil(new Date(e.start)))); })) :
+      h("p", { class: "muted", style: "margin:0" }, "Noch keine Prüfungstermine. Sie kommen aus deinem Moodle-Kalender, oder du legst sie unter ", h("a", { href: "#auswahl" }, "Kurse wählen"), " an.")));
+  // 2) Abgaben und Präsentationen
+  const dl = S.calendar.events.filter((e) => e.type === "deadline" && new Date(e.end) > now);
+  out.push(h("section", { class: "panel" }, h("h2", {}, "Abgaben und Präsentationen"),
+    dl.length ? h("div", { class: "list" }, ...dl.map((e) => h("div", { class: "item" },
+      h("div", {}, h("span", { class: "date" }, fmtDT(new Date(e.start))), e.title, e.course ? h("div", { class: "muted small" }, e.course) : null),
+      h("span", { class: "when" }, daysUntil(new Date(e.start)))))) : h("p", { class: "muted", style: "margin:0" }, "Keine anstehenden Abgaben.")));
+  // 3) Lernplan pro Klausur
+  const panel = h("section", { class: "panel" }, h("div", { class: "row between" }, h("h2", {}, "Lernplan pro Klausur"), h("a", { href: "#auswahl", class: "small" }, "Kurse und Zuordnung ändern")));
+  if (!names.length) panel.append(h("p", { class: "muted", style: "margin:0" }, "Noch keiner Klausur sind Kurse zugeordnet. Wähle unter ", h("a", { href: "#auswahl" }, "Kurse wählen"), " die relevanten Ordner aus und ordne sie deinen Klausuren zu."));
+  const byTopic = new Map(); for (const s of plan.sessions) { if (!byTopic.has(s.topic.id)) byTopic.set(s.topic.id, []); byTopic.get(s.topic.id).push(s); }
+  for (const name of names) panel.append(viewSubject(name, now, plan, byTopic));
+  const noSubj = S.remote.filter((r) => remoteOn(r) && !subjectOfNode(r.node)).length;
+  if (noSubj) panel.append(h("div", { class: "notice" }, `${noSubj} gewählte Dateien sind noch keiner Klausur zugeordnet. Das geht unter `, h("a", { href: "#auswahl" }, "Kurse wählen"), "."));
+  out.push(panel);
+  return out;
+}
+function viewSubject(name, now, plan, byTopic) {
+  const files = filesOfSubject(name), topics = topicsOfSubject(name), ex = examOfSubject(name, now);
+  const done = topics.filter((t) => t.done).length, pending = files.filter(needsScan).length;
+  const notLoaded = S.remote.filter((r) => remoteOn(r) && subjectOfNode(r.node) === name && !S.files.some((f) => f.remoteKey === r.fileurl.split("?")[0])).length;
+  const assigned = nodesOfSubject(name);
+  const box = h("div", { class: "subject" },
+    h("div", { class: "row between" }, h("h3", {}, label(name)),
+      h("div", { class: "row" }, h("div", { class: "bar", title: `${done} von ${topics.length} Themen erledigt` }, h("span", { style: `width:${topics.length ? Math.round(100 * done / topics.length) : 0}%` })),
+        h("span", { class: "small muted" }, `${done}/${topics.length} Themen erledigt`))),
+    h("div", { class: "row small" }, h("span", { class: "muted" }, "Prüfung:"),
+      ex ? h("strong", {}, `${fmtDT(ex.date)} (${daysUntil(ex.date)})`) : h("span", { class: "chip warn" }, "nicht mehr im Kalender")),
+    assigned.length ? h("div", { class: "small" }, h("span", { class: "muted" }, "Kurse/Ordner: "), assigned.join(", ")) : null,
+    h("div", { class: "small muted" }, `${files.length} Skripte geladen${notLoaded ? `, ${notLoaded} noch nicht` : ""}: ` + (files.map(nameOf).join(", ") || "–")));
+  if (notLoaded) box.append(h("div", { class: "row" }, h("button", { class: "ghost", onclick: syncNow, disabled: !Moodle.connected() }, `${notLoaded} Skripte aus Moodle laden`)));
+  if (files.length && (pending || !topics.length)) box.append(h("div", { class: "row" },
+    h("button", { onclick: () => run(`Erstelle Lernplan für ${label(name)} …`, async () => { const n = await buildSubjectPlan(name, setProgress); toast(`${label(name)}: ${n} Skripte gelesen, Themen bis zur Prüfung eingeplant.`); }) },
+      topics.length ? `Lernplan aktualisieren (${pending} neue oder geänderte Skripte)` : "Lernplan erstellen"),
+    !aiAvailable() ? h("span", { class: "small muted" }, "Ohne KI wird jedes Skript ein einziges Thema. Richte sie unter Einstellungen ein.") : null));
+  if (files.length) {
+    const live = S.cards.filter((c) => c.status !== "veraltet" && topics.some((t) => t.id === c.topicId)).length;
+    const noCards = topics.filter((t) => !S.cards.some((c) => c.topicId === t.id && c.status !== "veraltet")).length;
+    const sum = S.summaries[name], stale = sum ? files.filter((f) => sum.parts[f.id]?.version !== f.version).length : files.length;
+    box.append(h("div", { class: "row" },
+      sum ? h("a", { class: "btn ghost", href: "#zusammenfassung-" + encodeURIComponent(name) }, "Große Zusammenfassung" + (stale ? ` (${stale} Skripte neu)` : "")) :
+        h("button", { class: "ghost", onclick: () => run(`Erstelle Zusammenfassung für ${label(name)} …`, async () => { await buildSummary(name, setProgress); location.hash = "zusammenfassung-" + encodeURIComponent(name); }) }, "Große Zusammenfassung erstellen"),
+      topics.length && noCards ? h("button", { class: "ghost", onclick: () => run("Erstelle Karteikarten …", async () => { const n = await cardsForSubject(name, setProgress); toast(`${n} Karteikarten erstellt.`); }) }, `Karteikarten für ${noCards === topics.length ? "alle" : "die restlichen"} Themen erstellen`) : null,
+      live ? h("a", { class: "btn", href: "#lernen-" + encodeURIComponent(name) }, `Alle Karteikarten lernen (${live})`) : null));
+  }
+  if (plan.unplanned.has(name)) box.append(h("div", { class: "notice bad" }, `${plan.unplanned.get(name).length} Themen passen nicht mehr vor die Prüfung. Trag unter `, h("a", { href: "#einstellungen" }, "Einstellungen"), " mehr Lernzeiten ein."));
+  if (topics.length && !ex) box.append(h("div", { class: "notice" }, "Diese Klausur steht nicht mehr im Kalender. Ordne die Kurse unter ", h("a", { href: "#auswahl" }, "Kurse wählen"), " neu zu."));
+  for (const t of topics) {
+    const f = fileOf(t.fid), cards = S.cards.filter((c) => c.topicId === t.id), sess = byTopic.get(t.id) || [];
+    box.append(h("div", { class: "topic" + (t.done ? " done" : "") },
+      h("div", { class: "row between" }, h("a", { href: "#thema-" + t.id, style: "font-weight:600" }, t.title),
+        h("span", { class: "row" }, t.done ? h("span", { class: "chip ok" }, "erledigt") : sess.length ? h("span", { class: "chip accent" }, `${fmtDay(sess[0].start)}, ${fmtTime(sess[0].start)}–${fmtTime(sess[sess.length - 1].end)}`) : null,
+          cards.some((c) => c.status === "veraltet") ? h("span", { class: "chip bad" }, "Karten veraltet") : null)),
+      h("div", { class: "small" }, t.summary),
+      h("div", { class: "small muted" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · ${t.minutes} min · `, h("a", { href: "#thema-" + t.id }, cards.length ? `${cards.length} Karteikarten lernen` : "Karteikarten erstellen"))));
+  }
+  return box;
+}
+
+// ---------- Kurse wählen (Ordnerbaum aus Moodle) und Klausuren zuordnen
+const openNodes = new Set();
+let pendingExamNode = null;   // Ordner, für den gerade eine neue Klausur angelegt wird
+function examSelect(id, value, inherited, aria, onPick, allowNew = true) {
+  return h("select", { class: "subj", id, "aria-label": aria, onchange: (e) => onPick(e.target.value) },
+    h("option", { value: "" }, inherited ? `wie oben: ${label(inherited)}` : "Klausur zuordnen …"),
+    ...examChoices().map((e) => h("option", { value: e.uid, selected: value === e.uid }, `${fmtDay(new Date(e.start))} · ${e.title}`)),
+    allowNew ? h("option", { value: "__new" }, "+ Neue Klausur anlegen …") : null);
+}
+async function openRemote(r, mode) {   // Datei direkt aus Moodle ansehen oder speichern
+  const w = mode === "view" ? window.open("", "_blank") : null;   // sofort öffnen, sonst blockiert der Browser das Fenster
+  try {
+    setProgress(`Lade ${r.filename} …`);
+    const file = await Moodle.download(r.fileurl, r.filename), url = URL.createObjectURL(file);
+    if (w) w.location.href = url;
+    else { const a = h("a", { href: url, download: r.filename }); document.body.append(a); a.click(); a.remove(); }
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+  } catch (e) { w?.close(); toast(e.message); }
+  finally { setProgress(""); }
+}
+function viewSelect() {
+  const out = [];
+  const kids = new Map(); for (const n of Object.values(S.nodes)) if (n.parent) { if (!kids.has(n.parent)) kids.set(n.parent, []); kids.get(n.parent).push(n); }
+  for (const k of kids.values()) k.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  const roots = Object.values(S.nodes).filter((n) => !n.parent).sort((a, b) => a.order - b.order);
+  const under = new Map(); for (const r of S.remote) for (const n of nodeChain(r.node)) { if (!under.has(n.id)) under.set(n.id, []); under.get(n.id).push(r); }
+  const direct = new Map(); for (const r of S.remote) { if (!direct.has(r.node)) direct.set(r.node, []); direct.get(r.node).push(r); }
+  for (const l of direct.values()) l.sort((a, b) => a.order - b.order || a.filename.localeCompare(b.filename));
+  const setOn = async (id, on) => {   // Unterordner erben den neuen Zustand
+    const clear = (nid) => { for (const k of kids.get(nid) || []) { const s = S.selection[k.id]; if (s) { delete s.on; if (!s.exam) delete S.selection[k.id]; } clear(k.id); } };
+    for (const r of under.get(id) || []) delete S.selection["f:" + rkey(r)];
+    clear(id); S.selection[id] = { ...(S.selection[id] || {}), on }; if (on) openNodes.add(id);
+    if (on && !subjectOfNode(id)) { const sug = suggestExam(id); if (sug) S.selection[id].exam = sug; }
+    await saveMeta("selection"); render();
+  };
+  const setExam = async (id, v) => {
+    if (v === "__new") { pendingExamNode = id; render(); setTimeout(() => { $("#new-exam")?.scrollIntoView({ block: "center" }); $("#ne-title")?.focus(); }, 0); return; }
+    const s = { ...(S.selection[id] || {}) }; if (v) s.exam = v; else delete s.exam;
+    S.selection[id] = s; await saveMeta("selection"); render();
+  };
+  const KIND = { course: "Kurs", section: "Abschnitt", folder: "Ordner", dir: "Unterordner" };
+  const renderNode = (n) => {
+    const cnt = (under.get(n.id) || []).length; if (!cnt) return null;
+    const list = under.get(n.id) || [], on = list.some(remoteOn), mixed = on && !list.every(remoteOn);   // Haken = mindestens eine Datei gewählt
+    const own = S.selection[n.id]?.exam || "", inherited = n.parent ? subjectOfNode(n.parent) : "";
+    const row = h("div", { class: "node" + (on ? "" : " off") },
+      h("input", { type: "checkbox", id: "sel-" + n.id, checked: on, indeterminate: mixed, "aria-label": `${n.name} ist relevant`, onchange: (e) => setOn(n.id, e.target.checked) }),
+      h("span", { class: "kind" }, KIND[n.kind]),
+      h("span", { class: "name" }, n.kind === "course" ? h("strong", {}, n.name) : n.name, h("span", { class: "muted small" }, ` · ${cnt} ${cnt === 1 ? "Datei" : "Dateien"}`)),
+      on ? examSelect("subj-" + n.id, own, inherited, `Klausur für ${n.name}`, (v) => setExam(n.id, v)) : null);
+    const sub = (kids.get(n.id) || []).map(renderNode).filter(Boolean);
+    const leaves = (direct.get(n.id) || []).map(renderFile);
+    const what = [sub.length ? `${sub.length} ${n.kind === "course" ? (sub.length === 1 ? "Abschnitt" : "Abschnitte") : "Unterordner"}` : "", leaves.length ? `${leaves.length} ${leaves.length === 1 ? "Datei" : "Dateien"}` : ""].filter(Boolean).join(", ");
+    return h("div", {}, row, h("details", { class: "children", open: openNodes.has(n.id) || undefined, ontoggle: (e) => { e.target.open ? openNodes.add(n.id) : openNodes.delete(n.id); } },
+      h("summary", { class: "small muted" }, what + (mixed ? " · teilweise gewählt" : "")), ...sub, ...leaves));
+  };
+  const setFileOn = async (r, on) => {
+    const k = "f:" + rkey(r);
+    if (on === isOn(r.node)) delete S.selection[k]; else S.selection[k] = { on };
+    await saveMeta("selection"); render();
+  };
+  const renderFile = (r) => {
+    const on = remoteOn(r), key = rkey(r), loaded = S.files.find((f) => f.remoteKey === key);
+    const ext = (r.filename.match(/\.(\w+)$/) || [, "?"])[1].toUpperCase();
+    return h("div", { class: "node file" + (on ? "" : " off") },
+      h("input", { type: "checkbox", id: "file-" + hash(key), checked: on, "aria-label": `${r.filename} ist relevant`, onchange: (e) => setFileOn(r, e.target.checked) }),
+      h("span", { class: "kind" }, ext),
+      h("span", { class: "name" }, r.title || r.filename, loaded && loaded.timemodified === r.timemodified ? h("span", { class: "muted small" }, ` · geladen, ${loaded.nSlides} ${unitOf(loaded) === "S." ? "Seiten" : "Folien"}`) : null),
+      h("span", { class: "row small" },
+        ext === "PDF" ? h("a", { href: "#", onclick: (e) => { e.preventDefault(); openRemote(r, "view"); } }, "Ansehen") : null,
+        h("a", { href: "#", onclick: (e) => { e.preventDefault(); openRemote(r, "save"); } }, "Herunterladen")));
+  };
+  out.push(h("section", { class: "panel" }, h("h1", {}, "Kurse wählen"),
+    h("p", { class: "muted", style: "margin:0" }, "Die Ordner sind genauso aufgebaut wie in Moodle. Hake an, was für dich zählt, zum Beispiel nur die Ordner deines B-Kurses. Unterordner und Dateien erben die Auswahl. Klapp einen Ordner auf, um einzelne PDFs ab- oder anzuwählen, anzusehen oder herunterzuladen. Ordne jeden gewählten Kurs oder Ordner der Klausur zu, für die du ihn lernst. Unterordner übernehmen die Klausur, du kannst sie aber einzeln ändern. Danach geht es im Lernplan weiter."),
+    !Moodle.connected() ? h("div", { class: "notice" }, "Noch nicht mit Moodle verbunden. ", h("a", { href: "#einstellungen" }, "Jetzt verbinden")) : null));
+
+  // Klausuren: aus dem Kalender, oder hier anlegen
+  const choices = examChoices();
+  const addExam = (e) => {
+    e.preventDefault(); const fd = new FormData(e.target);
+    const start = new Date(`${fd.get("date")}T${fd.get("time") || "09:00"}`); if (isNaN(start)) return toast("Bitte ein Datum wählen.");
+    const ev = { uid: "manuell-" + uid(), manual: true, title: String(fd.get("title") || "").trim() || "Klausur", course: "", start: isoLocal(start),
+      end: isoLocal(new Date(+start + 90 * 6e4)), type: "exam", userType: "exam", courseId: null };
+    S.calendar.events.push(ev); S.calendar.events.sort((a, b) => a.start.localeCompare(b.start));
+    const node = pendingExamNode; pendingExamNode = null;
+    if (node) S.selection[node] = { ...(S.selection[node] || {}), exam: ev.uid };
+    run("Speichere …", async () => { await saveMeta("calendar"); await saveMeta("selection"); toast(`„${ev.title}“ angelegt` + (node ? ` und ${S.nodes[node]?.name || "dem Ordner"} zugeordnet.` : ".")); });
+  };
+  const pendingName = pendingExamNode ? S.nodes[pendingExamNode]?.name : "";
+  out.push(h("section", { class: "panel" }, h("h2", {}, "Deine Klausuren"),
+    choices.length ? h("div", { class: "list" }, ...choices.map((e) => { const nodes = nodesOfSubject(e.uid);
+      return h("div", { class: "item" }, h("div", {}, h("span", { class: "date" }, fmtDT(new Date(e.start))), e.title,
+        h("div", { class: "muted small" }, nodes.length ? "Zugeordnet: " + nodes.join(", ") : "noch nichts zugeordnet")), h("span", { class: "when" }, daysUntil(new Date(e.start)))); })) :
+      h("p", { class: "muted", style: "margin:0" }, "Im Moodle-Kalender wurden keine Klausuren gefunden. Leg sie hier an."),
+    h("form", { id: "new-exam", class: "subform" + (pendingName ? " highlight" : ""), onsubmit: addExam },
+      h("div", { class: "small" }, pendingName ? h("strong", {}, `Neue Klausur für „${pendingName}“`) : "Klausur fehlt? Hier anlegen:"),
+      h("div", { class: "row", style: "align-items:flex-end" },
+        h("label", {}, "Name", h("input", { name: "title", id: "ne-title", placeholder: "z. B. Klausur Mathematik II", required: true })),
+        h("label", {}, "Datum", h("input", { type: "date", name: "date", id: "ne-date", required: true })),
+        h("label", {}, "Uhrzeit", h("input", { type: "time", name: "time", id: "ne-time", value: "09:00" })),
+        h("button", { type: "submit" }, "Klausur anlegen"),
+        pendingName ? h("button", { type: "button", class: "ghost", onclick: () => { pendingExamNode = null; render(); } }, "Abbrechen") : null))));
+
+  if (roots.length) {
+    out.push(h("section", { class: "panel" }, h("div", { class: "tree" }, ...roots.map(renderNode).filter(Boolean))));
+    const sel = S.remote.filter(remoteOn);
+    const missing = sel.filter((r) => !S.files.some((f) => f.remoteKey === r.fileurl.split("?")[0] && f.timemodified === r.timemodified));
+    const subj = new Set(sel.map((r) => subjectOfNode(r.node)).filter(Boolean)), noSubj = sel.filter((r) => !subjectOfNode(r.node)).length;
+    out.push(h("div", { class: "sticky-actions row between" },
+      h("span", { class: "small" }, `${sel.length} Dateien für ${subj.size} ${subj.size === 1 ? "Klausur" : "Klausuren"} gewählt` + (noSubj ? `, ${noSubj} ohne Klausur` : "") + (missing.length ? `, ${missing.length} noch nicht geladen` : "")),
+      h("div", { class: "row" }, missing.length ? h("button", { disabled: !Moodle.connected(), onclick: syncNow }, "Gewählte Skripte herunterladen") : null,
+        h("a", { class: "btn" + (missing.length ? " ghost" : ""), href: "#plan" }, "Weiter zum Lernplan"))));
+  } else if (Moodle.connected()) out.push(h("section", { class: "panel" }, h("button", { onclick: syncNow }, "Ordnerstruktur aus Moodle laden")));
+  const up = h("input", { type: "file", id: "upload", multiple: true, accept: ".pdf,.pptx,.txt,.md" });
+  let upExam = "";
+  const subj = examSelect("upload-subject", "", "", "Klausur für die hochgeladenen Skripte", (v) => { upExam = v; }, false);
+  out.push(h("section", { class: "panel" }, h("h2", {}, "Skripte von Hand hinzufügen"),
+    h("p", { class: "small muted", style: "margin:0" }, "Falls etwas nicht in Moodle liegt oder deine Uni die Schnittstelle sperrt. Lädst du eine Datei mit gleichem Namen erneut hoch, gilt sie als neue Version."),
+    h("div", { class: "row" }, up, subj, h("button", { onclick: () => run("Lade hoch …", async () => {
+      if (!upExam) throw new Error("Bitte die Klausur wählen. Fehlt sie, leg sie oben unter „Deine Klausuren“ an.");
+      if (!up.files.length) throw new Error("Bitte zuerst Dateien auswählen.");
+      let n = 0; for (const file of up.files) { await ingestFile(file, { source: "upload", exam: upExam, node: null, order: Date.now() }); n++; }
+      toast(`${n} Skripte hinzugefügt. Im Lernplan auf „Lernplan aktualisieren“ klicken.`); }) }, "Hinzufügen"))));
+  return out;
+}
+
+// ---------- Thema mit Karteikarten
+let learn = null;
+function viewTopic(id) {
+  const t = S.topics.find((x) => x.id === id); if (!t) return [h("section", { class: "panel" }, "Thema nicht gefunden. ", h("a", { href: "#plan" }, "Zum Lernplan"))];
+  const f = fileOf(t.fid), subject = subjectOfFile(f);
+  const cards = S.cards.filter((k) => k.topicId === id).sort((a, b) => (a.status === "veraltet") - (b.status === "veraltet") || a.slide - b.slide);
+  const live = cards.filter((k) => k.status !== "veraltet");
+  const sessions = buildPlan().sessions.filter((s) => s.topic.id === id);
+  const out = [h("section", { class: "panel" }, h("div", { class: "small" }, h("a", { href: "#plan" }, "Lernplan"), " · ", label(subject)),
+    h("h1", {}, t.title), h("p", { style: "margin:0" }, t.summary),
+    h("div", { class: "muted small" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · ${t.minutes} min`),
+    sessions.length ? h("div", { class: "small muted" }, "Geplant: " + sessions.map((s) => `${fmtDT(s.start)}–${fmtTime(s.end)}`).join(", ")) : null,
+    h("div", { class: "row" },
+      h("button", { onclick: () => run(`Erstelle Karteikarten für „${t.title}“ …`, async () => { const r = await generateCards(t); toast(`${r.created} Karteikarten erstellt${r.skipped ? `, ${r.skipped} ohne gültige Quelle verworfen` : ""}.`); }) },
+        cards.length ? "Karteikarten neu erstellen" : "Karteikarten erstellen"),
+      live.length ? h("a", { class: "btn ghost", href: "#lernen-" + encodeURIComponent("t:" + id) }, `Lernen (${live.length})`) : null,
+      h("button", { class: "ghost", onclick: async () => { t.done = !t.done; await Store.put("topics", t.id, t); render(); } }, t.done ? "Doch nicht erledigt" : "Thema erledigt")),
+    !aiAvailable() ? h("div", { class: "notice" }, NEED_AI) : null)];
+  const list = h("section", { class: "panel" }, h("h2", {}, `Karteikarten (${cards.length})`));
+  if (!cards.length) list.append(h("p", { class: "muted", style: "margin:0" }, "Noch keine Karteikarten. Klick oben auf „Karteikarten erstellen“."));
+  for (const k of cards) {
+    const s = (S.slides[k.fid] || []).find((x) => x.no === k.slide);
+    list.append(h("div", { class: "item" + (k.status === "veraltet" ? " outdated" : "") },
+      h("div", {}, h("strong", {}, k.question), h("div", {}, k.answer),
+        h("details", {}, h("summary", { class: "small", style: "color:var(--accent)" }, `Quelle: ${nameOf(f)}, ${unitOf(f)} ${k.slide} (Version ${k.version}${k.version < f.version ? `, aktuell ist ${f.version}` : ""})`),
+          h("pre", { class: "slide" }, (k.version < f.version ? "Diese Karte beruht auf einer älteren Version. Aktueller Stand:\n\n" : "") + (s?.text || "–"))),
+        k.note ? h("div", { class: "small muted" }, k.note) : null),
+      h("div", { class: "row", style: "flex-direction:column;align-items:flex-end" }, chipFor(k.status),
+        ["pruefen", "gemeldet"].includes(k.status) ? h("button", { class: "ghost small", onclick: async () => { k.status = "aktuell"; k.note = ""; await Store.put("cards", k.id, k); render(); } }, "Passt") : null,
+        h("button", { class: "ghost small", onclick: async () => { await Store.del("cards", k.id); S.cards = S.cards.filter((x) => x.id !== k.id); render(); } }, "Löschen"))));
+  }
+  out.push(list);
+  return out;
+}
+
+// ---------- Große Zusammenfassung pro Klausur
+function viewSummary(key) {
+  const sum = S.summaries[key], files = filesOfSubject(key), ex = examOfSubject(key);
+  const stale = files.filter((f) => sum?.parts[f.id]?.version !== f.version);
+  const out = [h("section", { class: "panel" }, h("div", { class: "small noprint" }, h("a", { href: "#plan" }, "Lernplan"), " · ", label(key)),
+    h("h1", {}, "Zusammenfassung: " + label(key)),
+    ex ? h("div", { class: "muted small" }, `Prüfung ${fmtDT(ex.date)} · ${files.length} Skripte`) : null,
+    stale.length && sum ? h("div", { class: "notice noprint" }, `${stale.length} Skripte sind neu oder wurden geändert: ${stale.map(nameOf).join(", ")}.`) : null,
+    h("div", { class: "row noprint" },
+      h("button", { disabled: !!sum && !stale.length, onclick: () => run("Erstelle Zusammenfassung …", async () => { const n = await buildSummary(key, setProgress); toast(n ? `${n} Skripte zusammengefasst.` : "Schon aktuell."); }) },
+        !sum ? "Zusammenfassung erstellen" : stale.length ? "Zusammenfassung aktualisieren" : "Zusammenfassung ist aktuell"),
+      sum ? h("button", { class: "ghost", onclick: () => window.print() }, "Drucken / als PDF speichern") : null,
+      sum ? h("button", { class: "ghost", onclick: () => saveText(`Zusammenfassung ${label(key)}.md`, summaryMarkdown(key)) }, "Als Text herunterladen") : null))];
+  if (!sum) return out;
+  for (const f of files) {
+    const part = sum.parts[f.id]; if (!part) continue;
+    const sec = h("section", { class: "panel summary" }, h("h2", {}, nameOf(f)), part.version !== f.version ? h("div", { class: "chip bad" }, "veraltet: Skript wurde geändert") : null);
+    for (const x of part.sections) sec.append(h("div", {}, h("h3", {}, x.heading, x.pages.length ? h("span", { class: "muted small", style: "font-weight:400" }, ` · ${unitOf(f)} ${ranges(x.pages)}`) : null),
+      h("ul", {}, ...x.points.map((pt) => h("li", {}, pt)))));
+    out.push(sec);
+  }
+  return out;
+}
+function summaryMarkdown(key) {
+  const sum = S.summaries[key]; let md = `# Zusammenfassung: ${label(key)}\n`;
+  for (const f of filesOfSubject(key)) { const part = sum?.parts[f.id]; if (!part) continue;
+    md += `\n## ${nameOf(f)}\n`;
+    for (const x of part.sections) md += `\n### ${x.heading}${x.pages.length ? ` (${unitOf(f)} ${ranges(x.pages)})` : ""}\n` + x.points.map((p) => `- ${p}`).join("\n") + "\n";
+  }
+  return md;
+}
+function saveText(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" })); const a = h("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// ---------- Karteikarten lernen: umdrehen, falsche kommen wieder, bis alle richtig sind
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function deckFor(arg) {
+  const topics = arg.startsWith("t:") ? S.topics.filter((t) => t.id === arg.slice(2)) : topicsOfSubject(arg);
+  const ids = new Set(topics.map((t) => t.id));
+  return { title: arg.startsWith("t:") ? topics[0]?.title || "Thema" : label(arg), back: arg.startsWith("t:") ? "#thema-" + arg.slice(2) : "#plan",
+    cards: S.cards.filter((c) => ids.has(c.topicId) && !["veraltet", "gemeldet"].includes(c.status)) };
+}
+function viewLearn(arg) {
+  const deck = deckFor(arg);
+  if (!learn || learn.arg !== arg) learn = { arg, queue: shuffle(deck.cards.map((c) => c.id)), total: deck.cards.length, right: 0, wrong: 0, round: new Set() };
+  const head = h("section", { class: "panel" }, h("div", { class: "small" }, h("a", { href: deck.back }, "Zurück"), " · ", deck.title), h("h1", {}, "Karteikarten lernen"));
+  if (!learn.total) { head.append(h("p", { class: "muted", style: "margin:0" }, "Noch keine Karteikarten. Erstelle sie im Lernplan oder beim Thema.")); return [head]; }
+  head.append(h("div", { class: "row" }, h("div", { class: "bar wide", title: `${learn.right} von ${learn.total} richtig` }, h("span", { style: `width:${Math.round(100 * learn.right / learn.total)}%` })),
+    h("span", { class: "small" }, `${learn.right} von ${learn.total} richtig`), learn.wrong ? h("span", { class: "chip warn" }, `${learn.wrong}× nicht gewusst`) : null));
+  if (!learn.queue.length) {
+    return [head, h("section", { class: "panel", style: "text-align:center" }, h("h2", {}, "Geschafft! Alle Karten richtig."),
+      h("p", { class: "muted" }, learn.wrong ? `${learn.wrong} Mal nicht gewusst, am Ende aber alle richtig.` : "Alle beim ersten Versuch gewusst."),
+      h("div", { class: "row", style: "justify-content:center" }, h("button", { onclick: () => { learn = null; render(); } }, "Nochmal von vorn"), h("a", { class: "btn ghost", href: deck.back }, "Fertig")))];
+  }
+  const k = S.cards.find((c) => c.id === learn.queue[0]);
+  if (!k) { learn.queue.shift(); return viewLearn(arg); }
+  const f = fileOf(k.fid), again = learn.round.has(k.id);
+  const inner = h("div", { class: "flip-inner" },
+    h("div", { class: "face front" }, h("span", { class: "face-label" }, again ? "Frage · nochmal" : "Frage"), h("div", { class: "face-text" }, k.question), h("span", { class: "face-hint" }, "Tippen zum Umdrehen")),
+    h("div", { class: "face back" }, h("span", { class: "face-label" }, "Antwort"), h("div", { class: "face-text" }, k.answer), h("span", { class: "face-hint" }, `Quelle: ${nameOf(f)}, ${unitOf(f)} ${k.slide}`)));
+  const answer = h("div", { class: "row answer", hidden: true },
+    h("button", { class: "bad-btn", onclick: () => { learn.queue.shift(); learn.wrong++; learn.round.add(k.id);
+      learn.queue.splice(Math.min(learn.queue.length, 3), 0, k.id); render(); } }, "Nicht gewusst"),   // kommt nach ein paar Karten wieder
+    h("button", { class: "ok-btn", onclick: () => { learn.queue.shift(); if (!learn.queue.includes(k.id)) learn.right++; render(); } }, "Gewusst"));
+  const flip = () => { inner.classList.toggle("flipped"); answer.hidden = false; };
+  const card = h("div", { class: "flip", tabindex: "0", role: "button", "aria-label": "Karte umdrehen", onclick: flip,
+    onkeydown: (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); } } }, inner);
+  return [head, h("section", { class: "panel" }, card, answer,
+    h("div", { class: "row between small" }, h("span", { class: "muted" }, `Noch ${new Set(learn.queue).size} Karten in dieser Runde`),
+      h("a", { href: "#", onclick: async (e) => { e.preventDefault(); k.status = "gemeldet"; k.note = "Von dir als falsch gemeldet."; await Store.put("cards", k.id, k);
+        learn.queue = learn.queue.filter((x) => x !== k.id); learn.total--; toast("Karte als falsch gemeldet und aus der Runde genommen."); render(); } }, "Karte ist inhaltlich falsch")))];
+}
+
+// ---------- Termine
+function viewEvents() {
+  const now = new Date(); now.setDate(now.getDate() - 1);
+  const evs = S.calendar.events.filter((e) => new Date(e.end) >= now);
+  const ics = h("input", { type: "file", id: "ics", accept: ".ics,text/calendar" });
+  const add = (e) => {
+    e.preventDefault(); const fd = new FormData(e.target);
+    const start = new Date(`${fd.get("date")}T${fd.get("time") || "09:00"}`); if (isNaN(start)) return toast("Bitte ein Datum wählen.");
+    S.calendar.events.push({ uid: "manuell-" + uid(), manual: true, title: fd.get("title") || "Klausur", course: "", start: isoLocal(start),
+      end: isoLocal(new Date(+start + (+fd.get("duration") || 90) * 6e4)), type: fd.get("type"), userType: fd.get("type"), courseId: null });
+    S.calendar.events.sort((a, b) => a.start.localeCompare(b.start)); run("Speichere …", () => saveMeta("calendar"));
+  };
+  return [
+    h("section", { class: "panel" }, h("h1", {}, "Termine"),
+      h("p", { class: "muted", style: "margin:0" }, "Kommen beim Sync aus deinem Moodle-Kalender. Prüfungen begrenzen den Lernplan, Abgaben und Präsentationen stehen oben im Lernplan, sonstige Termine gelten als belegt. Falsch erkannt? Hier die Art ändern.")),
+    h("section", { class: "panel" },
+      evs.length ? h("div", { class: "list" }, ...evs.map((e) => h("div", { class: "item" },
+        h("div", {}, h("span", { class: "date" }, fmtDT(new Date(e.start))), e.title, e.course ? h("div", { class: "muted small" }, e.course) : null),
+        h("div", { class: "row" },
+          h("select", { id: "type-" + e.uid, "aria-label": "Art des Termins", onchange: (ev) => { e.type = e.userType = ev.target.value; run("Speichere …", () => saveMeta("calendar")); } },
+            ...Object.entries(TYPE_LABEL).map(([v, l]) => h("option", { value: v, selected: e.type === v }, l))),
+          e.manual ? h("button", { class: "danger small", onclick: () => { S.calendar.events = S.calendar.events.filter((x) => x !== e); run("Speichere …", () => saveMeta("calendar")); } }, "Löschen") : null)))) :
+        h("p", { class: "muted", style: "margin:0" }, "Noch keine Termine.")),
+    h("form", { class: "panel", onsubmit: add }, h("h2", {}, "Termin von Hand eintragen"),
+      h("div", { class: "row" }, h("label", {}, "Titel", h("input", { name: "title", id: "ev-title", value: "Klausur" })),
+        h("label", {}, "Art", h("select", { name: "type", id: "ev-type" }, ...Object.entries(TYPE_LABEL).map(([v, l]) => h("option", { value: v }, l)))),
+        h("label", {}, "Datum", h("input", { type: "date", name: "date", id: "ev-date", required: true })),
+        h("label", {}, "Uhrzeit", h("input", { type: "time", name: "time", id: "ev-time", value: "09:00" })),
+        h("label", {}, "Dauer (min)", h("input", { type: "number", name: "duration", id: "ev-dur", value: "90", min: "15", style: "width:90px" }))),
+      h("div", {}, h("button", { type: "submit" }, "Eintragen"))),
+    h("section", { class: "panel" }, h("h2", {}, "Weiteren Kalender hinzufügen (.ics)"),
+      h("p", { class: "small muted", style: "margin:0" }, "Zum Beispiel deinen Arbeitskalender, damit Jarvis dort nichts einplant."),
+      h("div", { class: "row" }, ics, h("button", { class: "ghost", onclick: () => run("Lese Kalender …", async () => {
+        if (!ics.files[0]) throw new Error("Bitte zuerst eine .ics-Datei auswählen."); toast(`${await importICS(await ics.files[0].text())} Termine übernommen.`); }) }, "Übernehmen"))),
+  ];
+}
+
+// ---------- Einstellungen
+function viewSettings() {
+  const out = [];
+  const mUrl = h("input", { id: "m-url", placeholder: "https://moodle.deine-hochschule.de", value: Moodle.url(), style: "width:100%" });
+  const mUser = h("input", { id: "m-user", autocomplete: "username" }), mPass = h("input", { id: "m-pass", type: "password", autocomplete: "current-password" });
+  const mTok = h("input", { id: "m-token", style: "flex:1;min-width:220px" });
+  const thenSync = async (info) => { const r = await syncMoodle(); location.hash = "auswahl"; toast(`Verbunden als ${info.fullname}. ${r.kurse} Kurse gefunden: Wähle jetzt aus, was für dich relevant ist.`, 9000); };
+  out.push(h("section", { class: "panel" }, h("h1", {}, "Einstellungen"), h("h2", {}, "Moodle"),
+    Moodle.connected() ? h("div", { class: "row" }, h("span", { class: "chip ok" }, "verbunden"), Moodle.url(),
+      h("button", { class: "danger small", onclick: () => { Moodle.disconnect(); render(); } }, "Trennen")) : null,
+    S.settings.lastSync ? h("div", { class: "small muted" }, "Letzter Sync: " + fmtDT(new Date(S.settings.lastSync))) : null,
+    h("label", {}, "Moodle-Adresse (Adresszeile bis vor /my/)", mUrl),
+    h("div", { class: "row", style: "align-items:flex-end" }, h("label", {}, "Benutzername", mUser), h("label", {}, "Passwort", mPass),
+      h("button", { onclick: () => run("Verbinde mit Moodle …", async () => thenSync(await Moodle.login(mUrl.value, mUser.value, mPass.value))) }, "Anmelden")),
+    h("div", { class: "small muted" }, "Das Passwort geht nur einmal an dein Moodle und wird nicht gespeichert. Jarvis behält nur das Token, und zwar nur in diesem Browser."),
+    h("details", {}, h("summary", { class: "small", style: "color:var(--accent)" }, "Uni-Login (SSO/Microsoft)? Dann Token einfügen"),
+      h("p", { class: "small" }, "In Moodle: Profilbild → Einstellungen → Sicherheitsschlüssel → Zeile „Moodle mobile web service“ kopieren. Fehlt die Zeile, einmal in der Moodle-App anmelden."),
+      h("div", { class: "row" }, mTok, h("button", { onclick: () => run("Verbinde mit Moodle …", async () => thenSync(await Moodle.save(mUrl.value, mTok.value))) }, "Mit Token verbinden")))));
+  out.push(viewAISettings());
+  const av = h("textarea", { id: "avail", rows: "7" }, S.settings.availability);
+  const len = h("input", { id: "sess", type: "number", min: "15", step: "15", value: S.settings.sessionMinutes, style: "width:100px" });
+  const ew = h("input", { id: "words", value: S.settings.examWords, style: "width:100%" }), dw = h("input", { id: "dwords", value: S.settings.deadlineWords, style: "width:100%" });
+  out.push(h("section", { class: "panel" }, h("h2", {}, "Lernzeiten und Erkennung"),
+    h("label", {}, "Wann kannst du lernen? Eine Zeile pro Tag, mehrere Zeiträume mit Leerzeichen.", av),
+    h("div", { class: "row" }, h("label", {}, "Länge einer Lerneinheit (min)", len)),
+    h("label", {}, "Wörter für Prüfungen im Kalender", ew), h("label", {}, "Wörter für Abgaben und Präsentationen", dw),
+    h("div", {}, h("button", { onclick: () => run("Speichere …", async () => {
+      Object.assign(S.settings, { availability: av.value, sessionMinutes: Math.max(15, +len.value || 60), examWords: ew.value, deadlineWords: dw.value });
+      for (const e of S.calendar.events) if (!e.userType) e.type = classify(e.title, "");
+      await saveMeta("settings"); await saveMeta("calendar"); toast("Gespeichert. Der Lernplan wurde neu berechnet."); }) }, "Speichern"))));
+  let sure = false;
+  const wipe = h("button", { class: "danger", onclick: () => { if (!sure) { sure = true; wipe.textContent = "Wirklich alles löschen? Nochmal klicken"; return; }
+    run("Lösche …", async () => { await Store.clear(); Moodle.disconnect(); for (const k of ["apikey", "key-gemini", "key-openrouter", "ai-provider", "model-gemini", "auto-model-gemini", "model-openrouter", "model-ollama", "ollama-url"]) Secrets.set(k, ""); loadAll(); await setupAI(); location.hash = "plan"; }); } }, "Alle Daten in diesem Browser löschen");
+  out.push(h("section", { class: "panel" }, h("h2", {}, "Daten"), h("p", { class: "small", style: "margin:0" }, "Skripte, Lernplan und Karten liegen nur in diesem Browser. Auf einem anderen Gerät verbindest du neu, Jarvis lädt dann alles wieder aus Moodle."), wipe));
+  return out;
+}
+
+// ---------- KI-Einstellungen
+let aiTab = null;
+function viewAISettings() {
+  const cur = aiProvider(); aiTab ||= cur;
+  const field = (id, label, opts = {}) => h("label", {}, label, h("input", { id, value: Secrets.get(id) || "", autocomplete: "off", style: "width:100%", ...opts }));
+  const link = (url, text) => h("a", { href: url, target: "_blank", rel: "noopener" }, text);
+  const F = {
+    gemini: [h("ol", { class: "steps small" },
+        h("li", {}, link("https://aistudio.google.com/apikey", "aistudio.google.com/apikey"), " öffnen und mit deinem Google-Konto anmelden."),
+        h("li", {}, "„API-Schlüssel erstellen“ (Create API key) klicken. Keine Kreditkarte nötig."),
+        h("li", {}, "Schlüssel kopieren, hier einfügen, „Speichern und testen“.")),
+      field("key-gemini", "Gemini-API-Schlüssel", { type: "password", placeholder: "AIza…" }),
+      field("model-gemini", "Modell (leer lassen = Jarvis nimmt das neueste kostenlose Flash-Modell)", { placeholder: Secrets.get("auto-model-gemini") || "automatisch" }),
+      h("div", { class: "notice small" }, "Kostenlos mit Limits pro Minute und pro Tag. Bei vielen Skripten wartet Jarvis automatisch kurz. Im kostenlosen Tarif darf Google deine Eingaben (also die Folientexte) zur Verbesserung seiner Produkte nutzen, auch Menschen können sie lesen.")],
+    openrouter: [h("ol", { class: "steps small" },
+        h("li", {}, "Auf ", link("https://openrouter.ai/settings/keys", "openrouter.ai"), " kostenlos registrieren."),
+        h("li", {}, "Unter Keys „Create API Key“ klicken und den Schlüssel kopieren."),
+        h("li", {}, "Hier einfügen, „Speichern und testen“.")),
+      field("key-openrouter", "OpenRouter-API-Schlüssel", { type: "password", placeholder: "sk-or-…" }),
+      field("model-openrouter", "Modell (leer lassen = openrouter/free, wählt automatisch ein kostenloses Modell)", { placeholder: "openrouter/free" }),
+      h("div", { class: "notice small" }, "Kostenlose Modelle haben ein Tageslimit und sind manchmal überlastet. Die Qualität schwankt je nach Modell. Einige kostenlose Anbieter speichern Eingaben zum Training.")],
+    ollama: [h("ol", { class: "steps small" },
+        h("li", {}, "Ollama von ", link("https://ollama.com/download", "ollama.com"), " installieren und starten."),
+        h("li", {}, "Im Terminal ein Modell laden: ", h("code", {}, "ollama pull qwen3:8b"), " (ca. 5 GB, braucht 16 GB Arbeitsspeicher; kleiner: ", h("code", {}, "qwen3:4b"), ")."),
+        h("li", {}, "Dem Browser den Zugriff erlauben. Mac: ", h("code", {}, 'launchctl setenv OLLAMA_ORIGINS "*"'), ", Windows: Umgebungsvariable ", h("code", {}, "OLLAMA_ORIGINS"), " mit Wert ", h("code", {}, "*"), " anlegen. Danach Ollama beenden und neu starten."),
+        h("li", {}, "Hier „Speichern und testen“.")),
+      field("ollama-url", "Ollama-Adresse", { placeholder: "http://localhost:11434" }),
+      field("model-ollama", "Modell (leer lassen = das erste installierte)", { placeholder: "qwen3:8b" }),
+      h("div", { class: "notice small" }, "Völlig kostenlos und privat: Die Folien verlassen deinen Rechner nicht. Dafür langsamer, und kleine Modelle machen mehr Fehler. Jarvis muss im Browser auf demselben Rechner offen sein.")],
+    claude: [field("apikey", "Claude-API-Schlüssel", { type: "password", placeholder: "sk-ant-…" }),
+      h("div", { class: "small muted" }, "Schlüssel gibt es auf console.anthropic.com unter „API Keys“. Beste Qualität, kostet aber nach Verbrauch: ein Skript zu lesen kostet je nach Länge ein paar Cent.")],
+  };
+  const ids = { gemini: ["key-gemini", "model-gemini"], openrouter: ["key-openrouter", "model-openrouter"], ollama: ["ollama-url", "model-ollama"], claude: ["apikey"] }[aiTab];
+  const save = () => run("Teste die KI …", async () => {
+    for (const id of ids) Secrets.set(id, $("#" + id).value.trim());
+    if (aiTab === "gemini") Secrets.set("auto-model-gemini", "");
+    Secrets.set("ai-provider", aiTab); await setupAI();
+    if (!aiAvailable()) throw new Error("Bitte zuerst den Schlüssel eintragen.");
+    const r = await ai.json('Antworte nur mit diesem JSON: {"ok": true}');
+    if (!r || r.ok !== true) throw new Error("Die KI antwortet, aber nicht im erwarteten Format. Probier ein anderes Modell.");
+    toast(`KI verbunden: ${AI_PROVIDERS[aiTab]}` + (aiTab === "gemini" ? ` (${Secrets.get("model-gemini") || Secrets.get("auto-model-gemini")})` : "") + ".", 7000);
+  });
+  return h("section", { class: "panel" }, h("h2", {}, "KI für Themen, Zusammenfassungen und Karteikarten"),
+    h("div", {}, h("span", { class: "chip " + (aiAvailable() ? "ok" : "warn") }, aiAvailable() ? "KI bereit: " + AI_PROVIDERS[cur] : "keine KI eingerichtet")),
+    h("label", {}, "Anbieter", h("select", { id: "ai-provider", onchange: (e) => { aiTab = e.target.value; render(); } },
+      ...Object.entries(AI_PROVIDERS).map(([v, l]) => h("option", { value: v, selected: v === aiTab }, l)))),
+    ...F[aiTab],
+    h("div", { class: "row" }, h("button", { onclick: save }, "Speichern und testen"),
+      ids.some((id) => Secrets.get(id)) ? h("button", { class: "danger", onclick: () => run("Entferne …", async () => { for (const id of ids) Secrets.set(id, ""); await setupAI(); }) }, "Entfernen") : null),
+    h("div", { class: "small muted" }, "Schlüssel bleiben nur in diesem Browser und gehen nur an den gewählten Anbieter."));
+}
+
+// ================================================================== Sync und Router
+function syncNow() {
+  return run("Synchronisiere mit Moodle …", async () => {
+    const r = await syncMoodle();
+    // Fächer mit bestehendem Lernplan: geänderte Skripte neu lesen, veraltete Karten neu erstellen
+    for (const name of subjectNames()) if (topicsOfSubject(name).length && filesOfSubject(name).some((f) => !f.topicsDone)) await buildSubjectPlan(name, setProgress);
+    toast(`Sync fertig: ${r.neu} neue, ${r.geändert} geänderte Skripte` + (r.veraltet ? `, ${r.veraltet} Karten waren veraltet und wurden neu erstellt` : "") + `, ${r.termine} Termine.` + (r.fehler.length ? " Probleme: " + r.fehler.join("; ") : ""), 9000);
+  });
+}
+function render() {
+  const route = (location.hash || "#plan").slice(1);
+  for (const a of document.querySelectorAll("#nav a")) {
+    const target = a.getAttribute("href").slice(1);
+    if (route === target || (target === "plan" && /^(thema|zusammenfassung|lernen)-/.test(route))) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  $("#sync-btn").hidden = !Moodle.connected();
+  let nodes;
+  if (route === "auswahl") nodes = viewSelect();
+  else if (route === "termine") nodes = viewEvents();
+  else if (route === "einstellungen") nodes = viewSettings();
+  else if (route.startsWith("thema-")) nodes = viewTopic(route.slice(6));
+  else if (route.startsWith("zusammenfassung-")) nodes = viewSummary(decodeURIComponent(route.slice(16)));
+  else if (route.startsWith("lernen-")) nodes = viewLearn(decodeURIComponent(route.slice(7)));
+  else nodes = viewPlan();
+  $("#view").replaceChildren(...nodes);
+}
+window.addEventListener("hashchange", () => { learn = null; render(); window.scrollTo(0, 0); });
+
+(async function start() {
+  await Store.init();
+  try { loadAll(); } catch (e) { toast("Daten konnten nicht geladen werden: " + e.message, 8000); S.settings ||= { ...DEFAULT_SETTINGS }; }
+  await setupAI();
+  $("#sync-btn").addEventListener("click", syncNow);
+  render();
+  const last = S.settings.lastSync ? new Date(S.settings.lastSync) : null;
+  if (Moodle.connected() && (!last || Date.now() - last > 24 * 3600e3)) syncNow();   // täglicher Sync beim Öffnen
+})();
+</script>
+</body>
+</html>
