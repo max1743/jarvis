@@ -93,7 +93,7 @@ class JarvisLibrary:
         self.page.fill("#m-user", user)
         self.page.fill("#m-pass", password)
         self.page.get_by_role("button", name="Anmelden").click()
-        self.page.wait_for_url("**#auswahl", timeout=30000)
+        self.page.wait_for_function("location.hash === '#auswahl'", timeout=30000)   # Hash-Wechsel löst kein load-Ereignis aus
         self._wait_idle()
 
     def assign_folder_to_exam(self, folder, exam):
