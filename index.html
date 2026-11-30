@@ -367,6 +367,28 @@ function topicsOfSubject(name) {
 function examOfSubject(key) { const e = examEvent(key); return e ? { date: new Date(e.start), title: e.title, uid: e.uid } : null; }
 
 // ================================================================== Skripte lesen (PDF, PowerPoint, Text)
+// Folienüberschrift einer PDF-Seite: die Zeile mit der größten Schrift (Kopf- und Fußzeilen sind kleiner)
+function pdfHeading(items) {
+  const lines = new Map();
+  for (const it of items) {
+    if (!it.str || !it.str.trim()) continue;
+    const size = Math.round(Math.hypot(it.transform[0], it.transform[1]) * 10) / 10, y = Math.round(it.transform[5]);
+    const l = lines.get(y) || { y, size: 0, parts: [] };
+    l.size = Math.max(l.size, size); l.parts.push([it.transform[4], it.str]); lines.set(y, l);
+  }
+  const cand = [...lines.values()].map((l) => ({ ...l, text: l.parts.sort((a, b) => a[0] - b[0]).map((p) => p[1]).join(" ").replace(/\s+/g, " ").trim() }))
+    .filter((l) => l.text.length > 1 && !/^\d+$/.test(l.text)).sort((a, b) => b.size - a.size || b.y - a.y);
+  if (!cand.length) return "";
+  const top = cand[0], block = [top];   // zweizeilige Überschrift: direkt darunter/darüber in gleicher Größe
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const l of cand) if (!block.includes(l) && l.size === top.size && block.some((x) => Math.abs(x.y - l.y) <= top.size * 1.6)) { block.push(l); grew = true; }
+  }
+  return block.sort((a, b) => b.y - a.y).map((l) => l.text).join(" ");
+}
+// Überschrift aus dem Text (PowerPoint: erster Absatz = Titel, Text: erste Zeile, ohne Markdown-#)
+const textHeading = (text) => (String(text || "").split("\n").map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean) || "");
+const headingOf = (s) => (s.heading || textHeading(s.text)).trim();
 async function extractSlides(file) {
   const name = file.name.toLowerCase();
   const buf = await file.arrayBuffer();
@@ -376,7 +398,7 @@ async function extractSlides(file) {
     const out = [];
     for (let i = 1; i <= pdf.numPages; i++) {
       const tc = await (await pdf.getPage(i)).getTextContent();
-      out.push({ no: i, text: tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+\n/g, "\n").trim() });
+      out.push({ no: i, text: tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+\n/g, "\n").trim(), heading: pdfHeading(tc.items) });
     }
     return out;
   }
@@ -388,7 +410,8 @@ async function extractSlides(file) {
     for (const [i, n] of names.entries()) {
       const xml = new DOMParser().parseFromString(await zip.file(n).async("string"), "application/xml");
       const paras = [...xml.getElementsByTagNameNS("*", "p")].map((p) => [...p.getElementsByTagNameNS("*", "t")].map((t) => t.textContent).join(""));
-      out.push({ no: i + 1, text: paras.filter((p) => p.trim()).join("\n").trim() });
+      const text = paras.filter((p) => p.trim()).join("\n").trim();
+      out.push({ no: i + 1, text, heading: textHeading(text) });
     }
     return out;
   }
@@ -514,31 +537,43 @@ function slidesBlock(f, slides) {
   const tag = unitOf(f) === "S." ? "seite" : "folie";
   return slides.filter((s) => s.text.trim()).map((s) => `<${tag} nr="${s.no}" datei="${f.filename}">\n${s.text}\n</${tag}>`).join("\n\n");
 }
-async function aiTopics(subject, f, slides, existingTitles) {
+// Akzeptanzkriterium: jedes Thema entspricht einer Folienüberschrift und verlinkt die richtige PDF-Seite.
+// Darum legt Jarvis die Themen selbst fest (aufeinanderfolgende Seiten mit gleicher Überschrift = ein Thema);
+// die KI schreibt nur Zusammenfassung und Lernzeit und darf Titel-/Gliederungsseiten als organisatorisch markieren.
+function headingGroups(slides) {
+  const groups = [];
+  for (const s of slides) {
+    if (!s.text.trim()) continue;
+    const head = headingOf(s), last = groups[groups.length - 1];
+    if (last && head && last.heading.toLowerCase() === head.toLowerCase() && last.slides[last.slides.length - 1] === s.no - 1) last.slides.push(s.no);
+    else groups.push({ heading: head || `${s.no}`, slides: [s.no] });
+  }
+  return groups.map((g, i) => ({ ...g, id: i + 1 }));
+}
+async function aiTopics(subject, f, slides) {
   const unit = unitOf(f) === "S." ? "Seite" : "Folie";
+  const groups = headingGroups(slides);
   const prompt = `Du hilfst einem dualen Studenten, sich auf die Prüfung "${subject || "unbekannt"}" vorzubereiten.
-Gliedere das Skript unten (Datei: ${f.filename}) in Lernthemen, so wie man sie in einem Lernplan nacheinander abarbeitet.
-Regeln:
-- Jede ${unit} mit Lerninhalt gehört zu genau einem Thema. Organisatorisches (Termine, Literatur, Gliederung) weglassen.
-- Ein Thema ist in 30 bis 120 Minuten lernbar. minutes = geschätzte Lernzeit.
-- summary = 2 bis 3 Sätze: worum es geht und was man danach können muss. Nur Inhalte aus dem Skript.
-- pages = die Nummern (Attribut nr) der ${unit}n, auf denen das Thema steht.
-- Reihenfolge wie im Skript. Titel auf Deutsch, Fachbegriffe wie im Skript.
-${existingTitles.length ? "- Diese Themen gibt es schon. Behalte ihre Titel exakt bei, wenn sie noch passen: " + JSON.stringify(existingTitles) + "\n" : ""}Antworte nur mit JSON in dieser Form:
-{"topics":[{"title":"...","summary":"...","minutes":45,"pages":[3,4,5]}]}
+Das Skript unten (Datei: ${f.filename}) ist bereits nach Folienüberschriften in Themen gegliedert. Die Themen stehen in <themen>.
+Ändere weder Titel noch ${unit}n. Für jedes Thema:
+- summary = 1 bis 3 Sätze: worum es geht und was man danach können muss. Nur Inhalte aus dem Skript.
+- minutes = geschätzte Lernzeit in Minuten (15 bis 120).
+- skip = true nur für rein Organisatorisches (Titelfolie, Gliederung, Termine, Literatur), sonst false.
+Antworte nur mit JSON in dieser Form:
+{"topics":[{"id":1,"summary":"...","minutes":30,"skip":false}]}
+
+<themen>${JSON.stringify(groups.map((g) => ({ id: g.id, heading: g.heading, pages: g.slides })))}</themen>
 
 ${slidesBlock(f, slides)}`;
   const data = await ai.json(prompt);
-  const valid = new Set(slides.map((s) => s.no)), out = [];
-  for (const t of data?.topics || []) {
-    const refs = (t.pages || t.slides || []).map(Number).filter((n) => valid.has(n));
-    if (refs.length && t.title) out.push({ title: String(t.title).trim(), summary: String(t.summary || ""), minutes: Math.max(15, Math.min(240, +t.minutes || 45)), slides: refs });
-  }
-  return out;
+  const byId = new Map((data?.topics || []).map((t) => [Number(t.id), t]));
+  return groups.filter((g) => !byId.get(g.id)?.skip).map((g) => {
+    const t = byId.get(g.id) || {};
+    return { title: g.heading, summary: String(t.summary || ""), minutes: Math.max(15, Math.min(240, +t.minutes || 30)), slides: g.slides };
+  });
 }
 function topicsWithoutAI(f, slides) {
-  const refs = slides.filter((s) => s.text.trim()).map((s) => s.no);
-  return refs.length ? [{ title: nameOf(f).replace(/\.\w+$/, ""), summary: "Ganzes Skript (ohne KI nicht weiter aufgeteilt).", minutes: Math.max(30, Math.min(180, refs.length * 4)), slides: refs }] : [];
+  return headingGroups(slides).map((g) => ({ title: g.heading, summary: "", minutes: Math.max(15, g.slides.length * 10), slides: g.slides }));
 }
 async function aiCards(topic, f, slides) {
   const unit = unitOf(f) === "S." ? "Seite" : "Folie";
@@ -599,14 +634,14 @@ function checkCard(answer, slide) { // Quellencheck: jede Zahl der Antwort muss 
 async function saveSlides(fid, slides, oldChunks) {
   const entries = []; let chunk = [], size = 0, n = 0;
   for (const s of slides) {
-    const item = { no: s.no, text: s.text, hash: hash(s.text) }, sz = JSON.stringify(item).length;
+    const item = { no: s.no, text: s.text, heading: s.heading || "", hash: hash(s.text) }, sz = JSON.stringify(item).length;
     if (size + sz > 400000 && chunk.length) { entries.push([`${fid}_${n++}`, { fid, slides: chunk }]); chunk = []; size = 0; }
     chunk.push(item); size += sz;
   }
   if (chunk.length) entries.push([`${fid}_${n++}`, { fid, slides: chunk }]);
   for (let i = n; i < oldChunks; i++) delete Store.all("slides")[`${fid}_${i}`];
   await Store.putMany("slides", entries);
-  S.slides[fid] = slides.map((s) => ({ no: s.no, text: s.text, hash: hash(s.text) }));
+  S.slides[fid] = slides.map((s) => ({ no: s.no, text: s.text, heading: s.heading || "", hash: hash(s.text) }));
   return n;
 }
 // Speichert ein neues/geändertes Skript und markiert Karten der alten Version als veraltet
@@ -632,7 +667,7 @@ async function ingestFile(file, meta) {
 async function analyzeFile(f) { // KI-Scan: Themen mit Zusammenfassung und Seiten
   const slides = S.slides[f.id] || [];
   const existing = S.topics.filter((t) => t.fid === f.id && !t.archived);
-  const found = aiAvailable() ? await aiTopics(label(subjectOfFile(f)), f, slides, existing.map((t) => t.title)) : topicsWithoutAI(f, slides);
+  const found = aiAvailable() ? await aiTopics(label(subjectOfFile(f)), f, slides) : topicsWithoutAI(f, slides);
   const keep = new Set(), entries = [];
   for (const [pos, t] of found.entries()) {
     let row = S.topics.find((x) => x.fid === f.id && x.title === t.title);
@@ -642,7 +677,7 @@ async function analyzeFile(f) { // KI-Scan: Themen mit Zusammenfassung und Seite
   }
   for (const t of existing) if (!keep.has(t.id)) { t.archived = true; entries.push([t.id, t]); }
   await Store.putMany("topics", entries);
-  f.topicsDone = true; f.topicsByAI = aiAvailable(); await Store.put("files", f.id, f);
+  f.topicsDone = true; f.topicsByAI = aiAvailable(); f.topicsFrom = "headings"; await Store.put("files", f.id, f);
 }
 async function generateCards(topic) {
   if (!aiAvailable()) throw new Error(NEED_AI);
@@ -668,7 +703,7 @@ async function cardsForSubject(key, progress) {
   let n = 0; for (const [i, t] of todo.entries()) { progress(`Karteikarten für „${t.title}“ (${i + 1}/${todo.length}) …`); n += (await generateCards(t)).created; }
   return n;
 }
-const needsScan = (f) => !f.topicsDone || (aiAvailable() && !f.topicsByAI);
+const needsScan = (f) => !f.topicsDone || f.topicsFrom !== "headings" || (aiAvailable() && !f.topicsByAI);
 // Lernplan einer Klausur: alle neuen/geänderten Skripte durch die KI, veraltete Karten neu erzeugen
 async function buildSubjectPlan(name, progress) {
   const files = filesOfSubject(name).filter(needsScan);
@@ -780,7 +815,8 @@ async function syncMoodle(progress = setProgress) {
   for (const [i, r] of wanted.entries()) {
     const remoteKey = r.fileurl.split("?")[0];
     const known = S.files.find((f) => f.remoteKey === remoteKey);
-    if (known && known.timemodified === r.timemodified) {
+    const hasHeadings = (S.slides[known?.id] || []).some((s) => s.heading);   // ältere Version ohne Überschriften: neu einlesen
+    if (known && known.timemodified === r.timemodified && hasHeadings) {
       if (known.node !== r.node || known.order !== r.order || known.title !== r.title) { Object.assign(known, { node: r.node, order: r.order, title: r.title }); await Store.put("files", known.id, known); }
       rep.unverändert++; continue;
     }
@@ -1005,9 +1041,18 @@ function viewSubject(name, now, plan, byTopic) {
         h("span", { class: "row" }, t.done ? h("span", { class: "chip ok" }, "erledigt") : sess.length ? h("span", { class: "chip accent" }, `${fmtDay(sess[0].start)}, ${fmtTime(sess[0].start)}–${fmtTime(sess[sess.length - 1].end)}`) : null,
           cards.some((c) => c.status === "veraltet") ? h("span", { class: "chip bad" }, "Karten veraltet") : null)),
       h("div", { class: "small" }, t.summary),
-      h("div", { class: "small muted" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · ${t.minutes} min · `, h("a", { href: "#thema-" + t.id }, cards.length ? `${cards.length} Karteikarten lernen` : "Karteikarten erstellen"))));
+      h("div", { class: "small muted" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · `, pageLink(t, f), pageLink(t, f) ? " · " : "", `${t.minutes} min · `, h("a", { href: "#thema-" + t.id }, cards.length ? `${cards.length} Karteikarten lernen` : "Karteikarten erstellen"))));
   }
   return box;
+}
+
+// Link „PDF S. N“: öffnet das Skript aus Moodle direkt auf der ersten Seite des Themas
+function pageLink(t, f) {
+  const r = f?.remoteKey && /\.pdf$/i.test(f.filename) ? S.remote.find((x) => rkey(x) === f.remoteKey) : null;
+  if (!r || !t.slides.length) return null;
+  const page = t.slides[0];
+  return h("a", { class: "page-link", href: `${f.remoteKey}#page=${page}`, "data-page": page, title: `${nameOf(f)} auf Seite ${page} öffnen`,
+    onclick: (e) => { e.preventDefault(); openRemote(r, "view", page); } }, `PDF S. ${page}`);
 }
 
 // ---------- Kurse wählen (Ordnerbaum aus Moodle) und Klausuren zuordnen
@@ -1019,12 +1064,12 @@ function examSelect(id, value, inherited, aria, onPick, allowNew = true) {
     ...examChoices().map((e) => h("option", { value: e.uid, selected: value === e.uid }, `${fmtDay(new Date(e.start))} · ${e.title}`)),
     allowNew ? h("option", { value: "__new" }, "+ Neue Klausur anlegen …") : null);
 }
-async function openRemote(r, mode) {   // Datei direkt aus Moodle ansehen oder speichern
+async function openRemote(r, mode, page) {   // Datei direkt aus Moodle ansehen (optional auf Seite page) oder speichern
   const w = mode === "view" ? window.open("", "_blank") : null;   // sofort öffnen, sonst blockiert der Browser das Fenster
   try {
     setProgress(`Lade ${r.filename} …`);
     const file = await Moodle.download(r.fileurl, r.filename), url = URL.createObjectURL(file);
-    if (w) w.location.href = url;
+    if (w) w.location.href = url + (page ? "#page=" + page : "");
     else { const a = h("a", { href: url, download: r.filename }); document.body.append(a); a.click(); a.remove(); }
     setTimeout(() => URL.revokeObjectURL(url), 120000);
   } catch (e) { w?.close(); toast(e.message); }
@@ -1146,7 +1191,7 @@ function viewTopic(id) {
   const sessions = buildPlan().sessions.filter((s) => s.topic.id === id);
   const out = [h("section", { class: "panel" }, h("div", { class: "small" }, h("a", { href: "#plan" }, "Lernplan"), " · ", label(subject)),
     h("h1", {}, t.title), h("p", { style: "margin:0" }, t.summary),
-    h("div", { class: "muted small" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · ${t.minutes} min`),
+    h("div", { class: "muted small" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · ${t.minutes} min `, pageLink(t, f)),
     sessions.length ? h("div", { class: "small muted" }, "Geplant: " + sessions.map((s) => `${fmtDT(s.start)}–${fmtTime(s.end)}`).join(", ")) : null,
     h("div", { class: "row" },
       h("button", { onclick: () => run(`Erstelle Karteikarten für „${t.title}“ …`, async () => { const r = await generateCards(t); toast(`${r.created} Karteikarten erstellt${r.skipped ? `, ${r.skipped} ohne gültige Quelle verworfen` : ""}.`); }) },
