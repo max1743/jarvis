@@ -24,6 +24,7 @@ SLIDES = [
     ("Quality Model ISO/IEC 25010", ["The product quality model defines nine characteristics.", "Interaction capability replaces usability."], True),
     ("Quality Scenarios", ["Environment, stimulus, response and measure.", "Each part must be observable."], True),
     ("Peer Review of Criteria", ["Another team checks whether the criterion is testable.", "Record ambiguity and revise."], True),
+    (None, [], False),   # Bildfolie ohne Textüberschrift (nur Kopf- und Fußzeile), wie Lecture 1 Seite 10
 ]
 
 
@@ -34,7 +35,11 @@ def main():
     c.setTitle("SLC Lecture 2 (synthetic)")
     for i, (title, lines, _) in enumerate(SLIDES, start=1):
         c.setFont("Helvetica", 9); c.drawString(40, h - 30, HEADER)
-        c.setFont("Helvetica-Bold", 28); c.drawString(40, h - 90, title)
+        if title is None:   # Bildfolie: nur ein Rechteck als "Bild" und eine kleine Quellenzeile
+            c.rect(120, 120, w - 240, h - 240)
+            c.setFont("Helvetica", 9); c.drawString(40, 45, "Image: peer review checklist (synthetic)")
+        else:
+            c.setFont("Helvetica-Bold", 28); c.drawString(40, h - 90, title)
         c.setFont("Helvetica", 16)
         for j, line in enumerate(lines):
             c.drawString(60, h - 150 - j * 28, line)
