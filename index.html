@@ -367,8 +367,8 @@ function topicsOfSubject(name) {
 function examOfSubject(key) { const e = examEvent(key); return e ? { date: new Date(e.start), title: e.title, uid: e.uid } : null; }
 
 // ================================================================== Skripte lesen (PDF, PowerPoint, Text)
-// Folienüberschrift einer PDF-Seite: die Zeile mit der größten Schrift (Kopf- und Fußzeilen sind kleiner)
-function pdfHeading(items) {
+// Textzeilen einer PDF-Seite mit Schriftgröße (Teile auf gleicher Höhe zusammengesetzt)
+function pdfLines(items) {
   const lines = new Map();
   for (const it of items) {
     if (!it.str || !it.str.trim()) continue;
@@ -376,15 +376,29 @@ function pdfHeading(items) {
     const l = lines.get(y) || { y, size: 0, parts: [] };
     l.size = Math.max(l.size, size); l.parts.push([it.transform[4], it.str]); lines.set(y, l);
   }
-  const cand = [...lines.values()].map((l) => ({ ...l, text: l.parts.sort((a, b) => a[0] - b[0]).map((p) => p[1]).join(" ").replace(/\s+/g, " ").trim() }))
-    .filter((l) => l.text.length > 1 && !/^\d+$/.test(l.text)).sort((a, b) => b.size - a.size || b.y - a.y);
-  if (!cand.length) return "";
-  const top = cand[0], block = [top];   // zweizeilige Überschrift: direkt darunter/darüber in gleicher Größe
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const l of cand) if (!block.includes(l) && l.size === top.size && block.some((x) => Math.abs(x.y - l.y) <= top.size * 1.6)) { block.push(l); grew = true; }
-  }
-  return block.sort((a, b) => b.y - a.y).map((l) => l.text).join(" ");
+  return [...lines.values()].map((l) => ({ y: l.y, size: l.size, text: l.parts.sort((a, b) => a[0] - b[0]).map((p) => p[1]).join(" ").replace(/\s+/g, " ").trim() }))
+    .filter((l) => l.text.length > 1 && !/^\d+$/.test(l.text));
+}
+// Folienüberschriften aller Seiten eines PDFs. Regeln:
+// 1. Zeilen, die auf mindestens der Hälfte der Seiten gleich stehen (Kopf-/Fußzeile), zählen nie als Überschrift.
+// 2. Überschrift = Zeile mit der größten Schrift; zweizeilige Überschriften werden verbunden.
+// 3. Ist diese Schrift deutlich kleiner als die übliche Überschrift des Dokuments (Bildfolie), hat die Seite keine.
+function pdfHeadings(pages) {
+  const count = new Map();
+  for (const lines of pages) for (const t of new Set(lines.map((l) => l.text))) count.set(t, (count.get(t) || 0) + 1);
+  const repeated = (t) => pages.length >= 3 && count.get(t) >= pages.length / 2;
+  const tops = pages.map((lines) => lines.filter((l) => !repeated(l.text)).sort((a, b) => b.size - a.size || b.y - a.y));
+  const sizes = tops.filter((c) => c.length).map((c) => c[0].size).sort((a, b) => a - b);
+  const usual = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0;
+  return tops.map((cand) => {
+    if (!cand.length || cand[0].size < usual * 0.7) return "";
+    const top = cand[0], block = [top];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const l of cand) if (!block.includes(l) && l.size === top.size && block.some((x) => Math.abs(x.y - l.y) <= top.size * 1.6)) { block.push(l); grew = true; }
+    }
+    return block.sort((a, b) => b.y - a.y).map((l) => l.text).join(" ");
+  });
 }
 // Überschrift aus dem Text (PowerPoint: erster Absatz = Titel, Text: erste Zeile, ohne Markdown-#)
 const textHeading = (text) => (String(text || "").split("\n").map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean) || "");
@@ -398,9 +412,10 @@ async function extractSlides(file) {
     const out = [];
     for (let i = 1; i <= pdf.numPages; i++) {
       const tc = await (await pdf.getPage(i)).getTextContent();
-      out.push({ no: i, text: tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+\n/g, "\n").trim(), heading: pdfHeading(tc.items) });
+      out.push({ no: i, text: tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+\n/g, "\n").trim(), lines: pdfLines(tc.items) });
     }
-    return out;
+    const heads = pdfHeadings(out.map((p) => p.lines));
+    return out.map((p, i) => ({ no: p.no, text: p.text, heading: heads[i], headingChecked: true }));
   }
   if (name.endsWith(".pptx")) {
     if (!window.JSZip) throw new Error("Der PowerPoint-Leser konnte nicht geladen werden.");
@@ -544,7 +559,8 @@ function headingGroups(slides) {
   const groups = [];
   for (const s of slides) {
     if (!s.text.trim()) continue;
-    const head = headingOf(s), last = groups[groups.length - 1];
+    const head = s.headingChecked ? s.heading : headingOf(s), last = groups[groups.length - 1];
+    if (last && !head) { last.slides.push(s.no); continue; }   // Bildfolie ohne Überschrift: gehört zum vorigen Thema
     if (last && head && last.heading.toLowerCase() === head.toLowerCase() && last.slides[last.slides.length - 1] === s.no - 1) last.slides.push(s.no);
     else groups.push({ heading: head || `${s.no}`, slides: [s.no] });
   }
@@ -634,14 +650,14 @@ function checkCard(answer, slide) { // Quellencheck: jede Zahl der Antwort muss 
 async function saveSlides(fid, slides, oldChunks) {
   const entries = []; let chunk = [], size = 0, n = 0;
   for (const s of slides) {
-    const item = { no: s.no, text: s.text, heading: s.heading || "", hash: hash(s.text) }, sz = JSON.stringify(item).length;
+    const item = { no: s.no, text: s.text, heading: s.heading || "", headingChecked: !!s.headingChecked, hash: hash(s.text) }, sz = JSON.stringify(item).length;
     if (size + sz > 400000 && chunk.length) { entries.push([`${fid}_${n++}`, { fid, slides: chunk }]); chunk = []; size = 0; }
     chunk.push(item); size += sz;
   }
   if (chunk.length) entries.push([`${fid}_${n++}`, { fid, slides: chunk }]);
   for (let i = n; i < oldChunks; i++) delete Store.all("slides")[`${fid}_${i}`];
   await Store.putMany("slides", entries);
-  S.slides[fid] = slides.map((s) => ({ no: s.no, text: s.text, heading: s.heading || "", hash: hash(s.text) }));
+  S.slides[fid] = slides.map((s) => ({ no: s.no, text: s.text, heading: s.heading || "", headingChecked: !!s.headingChecked, hash: hash(s.text) }));
   return n;
 }
 // Speichert ein neues/geändertes Skript und markiert Karten der alten Version als veraltet
@@ -815,7 +831,7 @@ async function syncMoodle(progress = setProgress) {
   for (const [i, r] of wanted.entries()) {
     const remoteKey = r.fileurl.split("?")[0];
     const known = S.files.find((f) => f.remoteKey === remoteKey);
-    const hasHeadings = (S.slides[known?.id] || []).some((s) => s.heading);   // ältere Version ohne Überschriften: neu einlesen
+    const hasHeadings = (S.slides[known?.id] || []).some((s) => s.heading && s.headingChecked);   // ältere Version ohne Überschriften: neu einlesen
     if (known && known.timemodified === r.timemodified && hasHeadings) {
       if (known.node !== r.node || known.order !== r.order || known.title !== r.title) { Object.assign(known, { node: r.node, order: r.order, title: r.title }); await Store.put("files", known.id, known); }
       rep.unverändert++; continue;
