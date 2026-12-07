@@ -981,6 +981,11 @@ function freeSlots(start, end, av, busy, minutes) {
 // Reicht die Zeit nicht, wird verdichtet: erst kürzere Einheiten pro Thema, dann zusätzlich Zeit außerhalb deiner Lernzeiten (8 bis 22 Uhr).
 const SQUEEZE = [1, 0.75, 0.6, 0.45, 0.35, 0.25];
 const MIN_TOPIC = 10;
+// Länge einer Lerneinheit: leeres Feld = Standard 60, sonst mindestens 15 Minuten (0 wird 15, nicht 60).
+function sessionLength(v) {
+  const n = v === "" || v == null ? NaN : Math.round(+v);
+  return Number.isFinite(n) ? Math.max(15, n) : 60;
+}
 function buildPlan(now = new Date()) {
   now = new Date(now); now.setSeconds(0, 0); now.setMinutes(Math.ceil(now.getMinutes() / 15) * 15);
   const open = new Map(), exams = new Map(), noExam = [];
@@ -993,7 +998,7 @@ function buildPlan(now = new Date()) {
   }
   const level = new Map([...open.keys()].map((c) => [c, 0])), extra = new Set();
   const busy = S.calendar.events.filter((e) => e.type !== "deadline").map((e) => [new Date(e.start), new Date(e.end)]);
-  const sessLen = Math.max(15, +S.settings.sessionMinutes || 60);
+  const sessLen = sessionLength(S.settings.sessionMinutes);
   const slotCache = {};
   const slotsFor = (intensive) => {
     if (!open.size) return [];
@@ -1445,7 +1450,7 @@ function viewSettings() {
     h("div", { class: "row" }, h("label", {}, "Länge einer Lerneinheit (min)", len)),
     h("label", {}, "Wörter für Prüfungen im Kalender", ew), h("label", {}, "Wörter für Abgaben und Präsentationen", dw),
     h("div", {}, h("button", { onclick: () => run("Speichere …", async () => {
-      Object.assign(S.settings, { availability: av.value, sessionMinutes: Math.max(15, +len.value || 60), examWords: ew.value, deadlineWords: dw.value });
+      Object.assign(S.settings, { availability: av.value, sessionMinutes: sessionLength(len.value), examWords: ew.value, deadlineWords: dw.value });
       for (const e of S.calendar.events) if (!e.userType) e.type = classify(e.title, "");
       await saveMeta("settings"); await saveMeta("calendar"); toast("Gespeichert. Der Lernplan wurde neu berechnet."); }) }, "Speichern"))));
   let sure = false;
