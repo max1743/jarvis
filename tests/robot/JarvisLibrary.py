@@ -142,6 +142,26 @@ class JarvisLibrary:
         logger.info("Themen im Lernplan:\n" + "\n".join(f"  {x['title']!r} -> {x['href']}" for x in out))
         return out
 
+    # ---------------------------------------------------------------- Einstellungen: Länge einer Lerneinheit
+    def save_session_length(self, value):
+        """Trägt unter Einstellungen die Länge einer Lerneinheit ein (leer = Feld leeren) und klickt Speichern."""
+        self.page.goto(self.jarvis_url + "#einstellungen")
+        self.page.fill("#sess", str(value))
+        self.page.get_by_role("button", name="Speichern", exact=True).click()
+        self._wait_idle()
+        self.page.wait_for_timeout(300)
+
+    def stored_session_length_should_be(self, expected):
+        """Lädt die Seite neu (Werte kommen aus IndexedDB) und vergleicht Feld und gespeicherten Wert."""
+        self.page.goto("about:blank")
+        self.page.goto(self.jarvis_url + "#einstellungen")
+        self.page.wait_for_selector("#sess")
+        field = self.page.input_value("#sess")
+        stored = self.page.evaluate("S.settings.sessionMinutes")
+        logger.info(f"Feld nach Neuladen: {field!r}, S.settings.sessionMinutes: {stored!r}")
+        if str(field) != str(expected) or str(stored) != str(expected):
+            raise AssertionError(f"erwartet {expected}, Feld zeigt {field!r}, gespeichert {stored!r}")
+
     # ---------------------------------------------------------------- Prüfung gegen den Antwortschlüssel
     def summaries_should_have_one_to_three_sentences(self, topics):
         """AC-01b: jede Zusammenfassung hat 1 bis 3 Sätze. Satzende = . ! ? vor Leerzeichen oder Textende;
