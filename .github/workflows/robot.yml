@@ -21,6 +21,8 @@ jobs:
           pip install -r requirements-test.txt
           python -m playwright install --with-deps chromium
       - name: Run acceptance test (functional criterion)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # optional: real-model suite is skipped without it
         run: robot --outputdir results tests/robot
       - name: Upload Robot report
         if: always()
