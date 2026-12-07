@@ -42,8 +42,9 @@ def _wait(url, timeout=20):
 class JarvisLibrary:
     ROBOT_LIBRARY_SCOPE = "SUITE"
 
-    def __init__(self):
+    def __init__(self, real_ai=False):
         self.procs, self.pw, self.browser, self.page = [], None, None, None
+        self.real_ai = str(real_ai).lower() in ("true", "1", "yes")
 
     # ---------------------------------------------------------------- Setup / Teardown
     def start_mock_moodle_and_jarvis(self):
@@ -58,7 +59,22 @@ class JarvisLibrary:
         exe = os.environ.get("JARVIS_CHROMIUM")   # optional: vorhandenes Chromium statt Playwright-Download
         self.browser = self.pw.chromium.launch(**({"executable_path": exe} if exe else {}))
         ctx = self.browser.new_context(locale="de-DE", timezone_id="Europe/Berlin")
-        ctx.add_init_script(path=str(HERE / "fake_ai.js"))
+        if self.real_ai:   # echtes Sprachmodell (Google Gemini) statt Test-KI; Schlüssel aus GEMINI_API_KEY
+            key = os.environ["GEMINI_API_KEY"]
+            ctx.add_init_script("localStorage.setItem('jarvis-ai-provider','gemini');"
+                                f"localStorage.setItem('jarvis-key-gemini',{json.dumps(key)});" + (f"localStorage.setItem('jarvis-model-gemini',{json.dumps(os.environ['JARVIS_GEMINI_MODEL'])});" if os.environ.get('JARVIS_GEMINI_MODEL') else ''))
+            if os.environ.get("JARVIS_PROXY_AI"):   # Umgebungen, in denen nur Python den Proxy kennt
+                import requests
+
+                def via_python(route):
+                    r = route.request
+                    resp = requests.request(r.method, r.url, headers={k: v for k, v in r.headers.items() if k.lower() not in ("host", "origin", "referer")},
+                                            data=r.post_data_buffer, timeout=180)
+                    route.fulfill(status=resp.status_code, body=resp.content,
+                                  headers={"content-type": resp.headers.get("content-type", "application/json"), "access-control-allow-origin": "*"})
+                ctx.route("https://generativelanguage.googleapis.com/**", via_python)
+        else:
+            ctx.add_init_script(path=str(HERE / "fake_ai.js"))
         libs = os.environ.get("JARVIS_LOCAL_LIBS")   # optional: pdf.js/jszip lokal statt von cdnjs (Offline-Umgebungen)
         if libs:
             def serve(route):
@@ -110,7 +126,7 @@ class JarvisLibrary:
     def create_study_plan(self):
         self.page.goto(self.jarvis_url + "#plan")
         self.page.get_by_role("button", name="Lernplan erstellen").click()
-        self._wait_idle()
+        self._wait_idle(timeout=300 if self.real_ai else 60)
         self.page.wait_for_selector(".topic", timeout=30000)
 
     def get_study_plan_topics(self):
@@ -121,11 +137,29 @@ class JarvisLibrary:
             link = t.locator("a[href*='#page=']")
             href = link.first.get_attribute("href") if link.count() else None
             page = int(href.rsplit("#page=", 1)[1]) if href else None
-            out.append({"title": title, "href": href, "page": page})
+            summary = t.locator(":scope > div.small").first.inner_text().strip()
+            out.append({"title": title, "href": href, "page": page, "summary": summary})
         logger.info("Themen im Lernplan:\n" + "\n".join(f"  {x['title']!r} -> {x['href']}" for x in out))
         return out
 
     # ---------------------------------------------------------------- Prüfung gegen den Antwortschlüssel
+    def summaries_should_have_one_to_three_sentences(self, topics):
+        """AC-01b: jede Zusammenfassung hat 1 bis 3 Sätze. Satzende = . ! ? vor Leerzeichen oder Textende;
+        gängige Abkürzungen (z. B., d. h., e.g., i.e., bzw., ca., usw., vs., Nr.) zählen nicht als Satzende."""
+        import re
+        problems, rows = [], []
+        for t in topics:
+            text = re.sub(r"\b(z\. ?B|d\. ?h|e\.g|i\.e|bzw|ca|usw|vs|Nr|u\. ?a|S)\.", "ABK", t["summary"])
+            n = len([x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if re.search(r"\w", x)])
+            rows.append(f"  {n} Sätze · {t['title']!r}: {t['summary']}")
+            if not 1 <= n <= 3:
+                problems.append(f"Thema {t['title']!r} hat {n} Sätze in der Zusammenfassung.")
+        logger.info("Zusammenfassungen:\n" + "\n".join(rows))
+        if not topics:
+            problems.append("Der Lernplan enthält keine Themen.")
+        if problems:
+            raise AssertionError(f"{len(problems)} Abweichungen von AC-01b:\n" + "\n".join("- " + p for p in problems))
+
     def topics_should_match_answer_key(self, topics, key_file, pdf_file):
         key = json.loads(Path(key_file).read_text())
         expected = {k["heading"]: k["page"] for k in key["topics"]}

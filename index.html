@@ -367,6 +367,42 @@ function topicsOfSubject(name) {
 function examOfSubject(key) { const e = examEvent(key); return e ? { date: new Date(e.start), title: e.title, uid: e.uid } : null; }
 
 // ================================================================== Skripte lesen (PDF, PowerPoint, Text)
+// Textzeilen einer PDF-Seite mit Schriftgröße (Teile auf gleicher Höhe zusammengesetzt)
+function pdfLines(items) {
+  const lines = new Map();
+  for (const it of items) {
+    if (!it.str || !it.str.trim()) continue;
+    const size = Math.round(Math.hypot(it.transform[0], it.transform[1]) * 10) / 10, y = Math.round(it.transform[5]);
+    const l = lines.get(y) || { y, size: 0, parts: [] };
+    l.size = Math.max(l.size, size); l.parts.push([it.transform[4], it.str]); lines.set(y, l);
+  }
+  return [...lines.values()].map((l) => ({ y: l.y, size: l.size, text: l.parts.sort((a, b) => a[0] - b[0]).map((p) => p[1]).join(" ").replace(/\s+/g, " ").trim() }))
+    .filter((l) => l.text.length > 1 && !/^\d+$/.test(l.text));
+}
+// Folienüberschriften aller Seiten eines PDFs. Regeln:
+// 1. Zeilen, die auf mindestens der Hälfte der Seiten gleich stehen (Kopf-/Fußzeile), zählen nie als Überschrift.
+// 2. Überschrift = Zeile mit der größten Schrift; zweizeilige Überschriften werden verbunden.
+// 3. Ist diese Schrift deutlich kleiner als die übliche Überschrift des Dokuments (Bildfolie), hat die Seite keine.
+function pdfHeadings(pages) {
+  const count = new Map();
+  for (const lines of pages) for (const t of new Set(lines.map((l) => l.text))) count.set(t, (count.get(t) || 0) + 1);
+  const repeated = (t) => pages.length >= 3 && count.get(t) >= pages.length / 2;
+  const tops = pages.map((lines) => lines.filter((l) => !repeated(l.text)).sort((a, b) => b.size - a.size || b.y - a.y));
+  const sizes = tops.filter((c) => c.length).map((c) => c[0].size).sort((a, b) => a - b);
+  const usual = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0;
+  return tops.map((cand) => {
+    if (!cand.length || cand[0].size < usual * 0.7) return "";
+    const top = cand[0], block = [top];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const l of cand) if (!block.includes(l) && l.size === top.size && block.some((x) => Math.abs(x.y - l.y) <= top.size * 1.6)) { block.push(l); grew = true; }
+    }
+    return block.sort((a, b) => b.y - a.y).map((l) => l.text).join(" ");
+  });
+}
+// Überschrift aus dem Text (PowerPoint: erster Absatz = Titel, Text: erste Zeile, ohne Markdown-#)
+const textHeading = (text) => (String(text || "").split("\n").map((l) => l.replace(/^#+\s*/, "").trim()).find(Boolean) || "");
+const headingOf = (s) => (s.heading || textHeading(s.text)).trim();
 async function extractSlides(file) {
   const name = file.name.toLowerCase();
   const buf = await file.arrayBuffer();
@@ -376,9 +412,10 @@ async function extractSlides(file) {
     const out = [];
     for (let i = 1; i <= pdf.numPages; i++) {
       const tc = await (await pdf.getPage(i)).getTextContent();
-      out.push({ no: i, text: tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+\n/g, "\n").trim() });
+      out.push({ no: i, text: tc.items.map((it) => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+\n/g, "\n").trim(), lines: pdfLines(tc.items) });
     }
-    return out;
+    const heads = pdfHeadings(out.map((p) => p.lines));
+    return out.map((p, i) => ({ no: p.no, text: p.text, heading: heads[i], headingChecked: true }));
   }
   if (name.endsWith(".pptx")) {
     if (!window.JSZip) throw new Error("Der PowerPoint-Leser konnte nicht geladen werden.");
@@ -388,7 +425,8 @@ async function extractSlides(file) {
     for (const [i, n] of names.entries()) {
       const xml = new DOMParser().parseFromString(await zip.file(n).async("string"), "application/xml");
       const paras = [...xml.getElementsByTagNameNS("*", "p")].map((p) => [...p.getElementsByTagNameNS("*", "t")].map((t) => t.textContent).join(""));
-      out.push({ no: i + 1, text: paras.filter((p) => p.trim()).join("\n").trim() });
+      const text = paras.filter((p) => p.trim()).join("\n").trim();
+      out.push({ no: i + 1, text, heading: textHeading(text) });
     }
     return out;
   }
@@ -416,39 +454,47 @@ function parseJSONText(text) {
   const m = String(text || "").replace(/<think>[\s\S]*?<\/think>/g, "").match(/\{[\s\S]*\}/);
   try { return JSON.parse(m ? m[0] : text); } catch { throw new Error("Die KI-Antwort war unvollständig oder kein gültiges JSON. Bitte nochmal versuchen."); }
 }
-async function httpJSON(url, opts, who) {
-  let r;
-  try { r = await fetch(url, opts); } catch {
+async function httpJSON(url, opts, who, timeoutMs = 180000) {
+  let r; const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try { r = await fetch(url, { ...opts, signal: ctl.signal }); } catch (err) {
+    clearTimeout(timer);
+    if (err?.name === "AbortError") { const e = new Error(`${who} hat nach ${Math.round(timeoutMs / 1000)} Sekunden nicht geantwortet.`); e.status = 408; throw e; }
     throw new Error(who === "Ollama" ? "Ollama ist nicht erreichbar. Läuft Ollama, und hast du OLLAMA_ORIGINS gesetzt? (Anleitung unter Einstellungen)" : `${who} ist nicht erreichbar (Internet?).`);
   }
-  const d = await r.json().catch(() => ({}));
+  const d = await r.json().catch(() => ({})); clearTimeout(timer);
   if (!r.ok) {
     const msg = d.error?.message || (typeof d.error === "string" ? d.error : "") || r.statusText;
     const e = new Error(r.status === 401 || r.status === 403 || /api key not valid|invalid api key/i.test(msg) ? `Der ${who}-Schlüssel ist ungültig.` :
       r.status === 429 ? `${who}: kostenloses Limit erreicht. Warte ein paar Minuten oder bis morgen.` : `${who}-Fehler ${r.status}: ${msg}`);
-    e.status = /api key not valid/i.test(msg) ? 401 : r.status; throw e;
+    e.status = /api key not valid/i.test(msg) ? 401 : r.status;
+    // "limit: 0" oder Tageslimit: Warten hilft nicht, also nicht erneut versuchen
+    if (r.status === 429 && /limit: ?0\b|per ?day|PerDay|billing|free_tier/i.test(msg + JSON.stringify(d.error?.details || ""))) { e.status = 4290; e.noQuota = true; }
+    e.raw = msg; throw e;
   }
   return d;
 }
-async function withRetry(fn) {   // kostenlose Tarife erlauben nur wenige Anfragen pro Minute: kurz warten und nochmal
+async function withRetry(fn, tries = 3) {   // kostenlose Tarife erlauben nur wenige Anfragen pro Minute: kurz warten und nochmal
   for (let i = 0; ; i++) {
     try { return await fn(); } catch (e) {
-      if (e.status !== 429 || i >= 3) throw e;
-      setProgress(`Kostenloses Limit pro Minute erreicht, Jarvis wartet ${30 * (i + 1)} Sekunden …`); await sleep(30000 * (i + 1));
+      if (e.status !== 429 || i >= tries) throw e;
+      for (let t = 20 * (i + 1); t > 0; t--) { setProgress(`Kostenloses Limit pro Minute erreicht, Jarvis versucht es in ${t} Sekunden nochmal …`); await sleep(1000); }
     }
   }
 }
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
-async function geminiModel(key) {   // neuestes Flash-Modell automatisch wählen, falls keins eingetragen ist
-  const set = Secrets.get("model-gemini"); if (set) return set.replace(/^models\//, "");
-  const d = await httpJSON(`${GEMINI}/models?pageSize=1000`, { headers: { "x-goog-api-key": key } }, "Gemini");
+async function geminiModels(key) {   // Kandidaten: eingetragenes Modell, sonst kostenlose Flash-Modelle, neueste zuerst
+  const set = Secrets.get("model-gemini").replace(/^models\//, "");
+  const d = await httpJSON(`${GEMINI}/models?pageSize=1000`, { headers: { "x-goog-api-key": key } }, "Gemini", 30000);
   const ok = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent")).map((m) => m.name.replace(/^models\//, ""));
   const ver = (n) => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [, "0"])[1]);
-  const pick = ok.filter((n) => /^gemini-\d+(\.\d+)?-flash$/.test(n)).sort((a, b) => ver(b) - ver(a))[0] ||
-    ok.filter((n) => /^gemini-.*flash/.test(n) && !/lite|image|tts|audio|live/.test(n)).sort((a, b) => ver(b) - ver(a))[0] || ok.find((n) => n.startsWith("gemini"));
-  if (!pick) throw new Error("Für diesen Gemini-Schlüssel wurde kein passendes Modell gefunden.");
-  Secrets.set("auto-model-gemini", pick);
-  return pick;
+  const bad = /image|tts|audio|live|preview|exp|embedding|thinking|computer/;
+  const flash = ok.filter((n) => /^gemini-\d+(\.\d+)?-flash$/.test(n)).sort((a, b) => ver(b) - ver(a));
+  const lite = ok.filter((n) => /^gemini-\d+(\.\d+)?-flash-lite$/.test(n)).sort((a, b) => ver(b) - ver(a));
+  const rest = ok.filter((n) => /^gemini-.*flash/.test(n) && !bad.test(n) && !flash.includes(n) && !lite.includes(n)).sort((a, b) => ver(b) - ver(a));
+  const list = [...new Set([set, Secrets.get("auto-model-gemini"), ...flash, ...lite, ...rest].filter((n) => n && ok.includes(n)))];
+  try { localStorage.setItem("jarvis-gemini-models", JSON.stringify([...flash, ...lite, ...rest])); } catch {}   // für die Auswahlliste in den Einstellungen
+  if (!list.length) throw new Error("Für diesen Gemini-Schlüssel wurde kein passendes Modell gefunden.");
+  return list;
 }
 async function setupAI() {
   ai = null;
@@ -456,11 +502,33 @@ async function setupAI() {
   const prov = aiProvider();
   if (prov === "gemini") {
     const key = Secrets.get("key-gemini"); if (!key) return;
-    let model = null;
-    ai = { name: "Gemini", json: async (prompt) => {
-      model ||= await geminiModel(key);
-      const d = await withRetry(() => httpJSON(`${GEMINI}/models/${model}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.3 } }) }, "Gemini"));
+    let models = null; const noThinkCfg = new Set();
+    // Langes "Nachdenken" kostet bei Gemini die meiste Zeit; für Gliedern und Zusammenfassen reicht wenig davon
+    const thinking = (m) => noThinkCfg.has(m) || /lite|gemma/.test(m) ? null : /gemini-2\./.test(m) ? { thinkingBudget: /pro/.test(m) ? 128 : 0 } : /gemini-\d/.test(m) ? { thinkingLevel: "low" } : null;
+    const call = async (m, prompt, opts) => {
+      const gc = { responseMimeType: "application/json", temperature: 0.3 }, th = thinking(m); if (th) gc.thinkingConfig = th;
+      try {
+        return await withRetry(() => httpJSON(`${GEMINI}/models/${m}:generateContent`, { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: gc }) }, "Gemini", opts.timeout || 180000), opts.quick ? 0 : 3);
+      } catch (e) {
+        if (th && e.status === 400 && /think/i.test(e.raw || "")) { noThinkCfg.add(m); return call(m, prompt, opts); }   // Modell kennt die Einstellung nicht
+        throw e;
+      }
+    };
+    ai = { name: "Gemini", parallel: 3, json: async (prompt, opts = {}) => {
+      models ||= await geminiModels(key);
+      let d, lastErr;
+      for (const m of [...models]) {   // kein kostenloses Kontingent für ein Modell? Dann gleich das nächste nehmen
+        try {
+          d = await call(m, prompt, opts);
+          if (Secrets.get("auto-model-gemini") !== m) Secrets.set("auto-model-gemini", m);
+          models = [m, ...models.filter((x) => x !== m)]; break;
+        } catch (e) {
+          lastErr = e; if (![4290, 404, 429, 408, 500, 502, 503, 504].includes(e.status)) throw e;   // überlastet oder kein Kontingent: nächstes Modell
+          console.warn("Gemini-Modell", m, "nicht nutzbar:", e.raw || e.message);
+        }
+      }
+      if (!d) throw new Error([500, 502, 503, 504].includes(lastErr?.status) ? "Alle kostenlosen Gemini-Modelle sind gerade überlastet. Versuch es in ein paar Minuten nochmal oder wähle oben als Anbieter OpenRouter." : lastErr?.noQuota ? "Gemini: Für deinen Schlüssel ist gerade kein kostenloses Kontingent frei (Tageslimit erreicht oder Modell nicht im kostenlosen Tarif). Morgen nochmal versuchen oder unter „Modell“ z. B. gemini-2.5-flash-lite eintragen." : lastErr?.message || "Gemini antwortet nicht.");
       const c = d.candidates?.[0];
       if (!c) throw new Error("Gemini hat keine Antwort geliefert" + (d.promptFeedback?.blockReason ? ` (blockiert: ${d.promptFeedback.blockReason})` : "") + ".");
       if (c.finishReason === "MAX_TOKENS") throw new Error("Das Skript ist zu lang für eine Antwort.");
@@ -469,7 +537,7 @@ async function setupAI() {
   } else if (prov === "openrouter") {
     const key = Secrets.get("key-openrouter"); if (!key) return;
     const model = Secrets.get("model-openrouter") || "openrouter/free";
-    ai = { name: "OpenRouter", json: async (prompt) => {
+    ai = { name: "OpenRouter", parallel: 2, json: async (prompt) => {
       const d = await withRetry(() => httpJSON("https://openrouter.ai/api/v1/chat/completions", { method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer " + key, "X-Title": "Jarvis Lernplan" },
         body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature: 0.3 }) }, "OpenRouter"));
@@ -491,7 +559,7 @@ async function setupAI() {
     try {
       AnthropicSDK ||= (await import("https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.8.0/+esm")).default;
       const client = new AnthropicSDK({ apiKey: key, dangerouslyAllowBrowser: true });
-      ai = { name: "Claude", json: async (prompt) => {
+      ai = { name: "Claude", parallel: 3, json: async (prompt) => {
         let r;
         try {
           r = await client.beta.messages.create({ model: MODEL, max_tokens: 16000, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
@@ -514,31 +582,44 @@ function slidesBlock(f, slides) {
   const tag = unitOf(f) === "S." ? "seite" : "folie";
   return slides.filter((s) => s.text.trim()).map((s) => `<${tag} nr="${s.no}" datei="${f.filename}">\n${s.text}\n</${tag}>`).join("\n\n");
 }
-async function aiTopics(subject, f, slides, existingTitles) {
+// Akzeptanzkriterium: jedes Thema entspricht einer Folienüberschrift und verlinkt die richtige PDF-Seite.
+// Darum legt Jarvis die Themen selbst fest (aufeinanderfolgende Seiten mit gleicher Überschrift = ein Thema);
+// die KI schreibt nur Zusammenfassung und Lernzeit und darf Titel-/Gliederungsseiten als organisatorisch markieren.
+function headingGroups(slides) {
+  const groups = [];
+  for (const s of slides) {
+    if (!s.text.trim()) continue;
+    const head = s.headingChecked ? s.heading : headingOf(s), last = groups[groups.length - 1];
+    if (last && !head) { last.slides.push(s.no); continue; }   // Bildfolie ohne Überschrift: gehört zum vorigen Thema
+    if (last && head && last.heading.toLowerCase() === head.toLowerCase() && last.slides[last.slides.length - 1] === s.no - 1) last.slides.push(s.no);
+    else groups.push({ heading: head || `${s.no}`, slides: [s.no] });
+  }
+  return groups.map((g, i) => ({ ...g, id: i + 1 }));
+}
+async function aiTopics(subject, f, slides) {
   const unit = unitOf(f) === "S." ? "Seite" : "Folie";
+  const groups = headingGroups(slides);
   const prompt = `Du hilfst einem dualen Studenten, sich auf die Prüfung "${subject || "unbekannt"}" vorzubereiten.
-Gliedere das Skript unten (Datei: ${f.filename}) in Lernthemen, so wie man sie in einem Lernplan nacheinander abarbeitet.
-Regeln:
-- Jede ${unit} mit Lerninhalt gehört zu genau einem Thema. Organisatorisches (Termine, Literatur, Gliederung) weglassen.
-- Ein Thema ist in 30 bis 120 Minuten lernbar. minutes = geschätzte Lernzeit.
-- summary = 2 bis 3 Sätze: worum es geht und was man danach können muss. Nur Inhalte aus dem Skript.
-- pages = die Nummern (Attribut nr) der ${unit}n, auf denen das Thema steht.
-- Reihenfolge wie im Skript. Titel auf Deutsch, Fachbegriffe wie im Skript.
-${existingTitles.length ? "- Diese Themen gibt es schon. Behalte ihre Titel exakt bei, wenn sie noch passen: " + JSON.stringify(existingTitles) + "\n" : ""}Antworte nur mit JSON in dieser Form:
-{"topics":[{"title":"...","summary":"...","minutes":45,"pages":[3,4,5]}]}
+Das Skript unten (Datei: ${f.filename}) ist bereits nach Folienüberschriften in Themen gegliedert. Die Themen stehen in <themen>.
+Ändere weder Titel noch ${unit}n. Für jedes Thema:
+- summary = 1 bis 3 Sätze: worum es geht und was man danach können muss. Nur Inhalte aus dem Skript.
+- minutes = geschätzte Lernzeit in Minuten (15 bis 120).
+- skip = true nur für rein Organisatorisches (Titelfolie, Gliederung, Termine, Literatur), sonst false.
+Antworte nur mit JSON in dieser Form:
+{"topics":[{"id":1,"summary":"...","minutes":30,"skip":false}]}
+
+<themen>${JSON.stringify(groups.map((g) => ({ id: g.id, heading: g.heading, pages: g.slides })))}</themen>
 
 ${slidesBlock(f, slides)}`;
   const data = await ai.json(prompt);
-  const valid = new Set(slides.map((s) => s.no)), out = [];
-  for (const t of data?.topics || []) {
-    const refs = (t.pages || t.slides || []).map(Number).filter((n) => valid.has(n));
-    if (refs.length && t.title) out.push({ title: String(t.title).trim(), summary: String(t.summary || ""), minutes: Math.max(15, Math.min(240, +t.minutes || 45)), slides: refs });
-  }
-  return out;
+  const byId = new Map((data?.topics || []).map((t) => [Number(t.id), t]));
+  return groups.filter((g) => !byId.get(g.id)?.skip).map((g) => {
+    const t = byId.get(g.id) || {};
+    return { title: g.heading, summary: String(t.summary || ""), minutes: Math.max(15, Math.min(240, +t.minutes || 30)), slides: g.slides };
+  });
 }
 function topicsWithoutAI(f, slides) {
-  const refs = slides.filter((s) => s.text.trim()).map((s) => s.no);
-  return refs.length ? [{ title: nameOf(f).replace(/\.\w+$/, ""), summary: "Ganzes Skript (ohne KI nicht weiter aufgeteilt).", minutes: Math.max(30, Math.min(180, refs.length * 4)), slides: refs }] : [];
+  return headingGroups(slides).map((g) => ({ title: g.heading, summary: "", minutes: Math.max(15, g.slides.length * 10), slides: g.slides }));
 }
 async function aiCards(topic, f, slides) {
   const unit = unitOf(f) === "S." ? "Seite" : "Folie";
@@ -572,15 +653,22 @@ ${slidesBlock(f, slides)}`;
   return (data?.sections || []).filter((x) => x && x.heading).map((x) => ({ heading: String(x.heading), points: (x.points || []).map(String).filter(Boolean),
     pages: (x.pages || []).map(Number).filter((n) => valid.has(n)) }));
 }
+// Mehrere Skripte gleichzeitig an die KI schicken (lokal mit Ollama eins nach dem anderen)
+async function pool(items, fn, progress, label) {
+  const n = Math.max(1, Math.min(ai?.parallel || 1, items.length)); let next = 0, done = 0;
+  const tick = () => progress(`${label}: ${done} von ${items.length} fertig${items.length - done > 0 ? `, ${Math.min(n, items.length - done)} in Arbeit` : ""} …`);
+  tick();
+  const worker = async () => { while (next < items.length) { const i = next++; await fn(items[i], i); done++; tick(); } };
+  await Promise.all(Array.from({ length: n }, worker));
+}
 async function buildSummary(key, progress) {
   if (!aiAvailable()) throw new Error(NEED_AI);
   const sum = S.summaries[key] ||= { parts: {} };
   const files = filesOfSubject(key).filter((f) => sum.parts[f.id]?.version !== f.version);
-  for (const [i, f] of files.entries()) {
-    progress(`Fasse ${nameOf(f)} zusammen (${i + 1}/${files.length}) …`);
+  await pool(files, async (f) => {
     sum.parts[f.id] = { version: f.version, sections: await aiSummary(label(key), f, S.slides[f.id] || []) };
     sum.at = new Date().toISOString(); await saveMeta("summaries");
-  }
+  }, progress, "Zusammenfassung");
   return files.length;
 }
 const NUM_WORDS = { eins: "1", eine: "1", ein: "1", zwei: "2", drei: "3", vier: "4", "fünf": "5", sechs: "6", sieben: "7", acht: "8", neun: "9", zehn: "10", elf: "11", "zwölf": "12",
@@ -599,14 +687,14 @@ function checkCard(answer, slide) { // Quellencheck: jede Zahl der Antwort muss 
 async function saveSlides(fid, slides, oldChunks) {
   const entries = []; let chunk = [], size = 0, n = 0;
   for (const s of slides) {
-    const item = { no: s.no, text: s.text, hash: hash(s.text) }, sz = JSON.stringify(item).length;
+    const item = { no: s.no, text: s.text, heading: s.heading || "", headingChecked: !!s.headingChecked, hash: hash(s.text) }, sz = JSON.stringify(item).length;
     if (size + sz > 400000 && chunk.length) { entries.push([`${fid}_${n++}`, { fid, slides: chunk }]); chunk = []; size = 0; }
     chunk.push(item); size += sz;
   }
   if (chunk.length) entries.push([`${fid}_${n++}`, { fid, slides: chunk }]);
   for (let i = n; i < oldChunks; i++) delete Store.all("slides")[`${fid}_${i}`];
   await Store.putMany("slides", entries);
-  S.slides[fid] = slides.map((s) => ({ no: s.no, text: s.text, hash: hash(s.text) }));
+  S.slides[fid] = slides.map((s) => ({ no: s.no, text: s.text, heading: s.heading || "", headingChecked: !!s.headingChecked, hash: hash(s.text) }));
   return n;
 }
 // Speichert ein neues/geändertes Skript und markiert Karten der alten Version als veraltet
@@ -632,7 +720,7 @@ async function ingestFile(file, meta) {
 async function analyzeFile(f) { // KI-Scan: Themen mit Zusammenfassung und Seiten
   const slides = S.slides[f.id] || [];
   const existing = S.topics.filter((t) => t.fid === f.id && !t.archived);
-  const found = aiAvailable() ? await aiTopics(label(subjectOfFile(f)), f, slides, existing.map((t) => t.title)) : topicsWithoutAI(f, slides);
+  const found = aiAvailable() ? await aiTopics(label(subjectOfFile(f)), f, slides) : topicsWithoutAI(f, slides);
   const keep = new Set(), entries = [];
   for (const [pos, t] of found.entries()) {
     let row = S.topics.find((x) => x.fid === f.id && x.title === t.title);
@@ -642,7 +730,7 @@ async function analyzeFile(f) { // KI-Scan: Themen mit Zusammenfassung und Seite
   }
   for (const t of existing) if (!keep.has(t.id)) { t.archived = true; entries.push([t.id, t]); }
   await Store.putMany("topics", entries);
-  f.topicsDone = true; f.topicsByAI = aiAvailable(); await Store.put("files", f.id, f);
+  f.topicsDone = true; f.topicsByAI = aiAvailable(); f.topicsFrom = "headings"; await Store.put("files", f.id, f);
 }
 async function generateCards(topic) {
   if (!aiAvailable()) throw new Error(NEED_AI);
@@ -665,17 +753,16 @@ async function generateCards(topic) {
 async function cardsForSubject(key, progress) {
   if (!aiAvailable()) throw new Error(NEED_AI);
   const todo = topicsOfSubject(key).filter((t) => !S.cards.some((c) => c.topicId === t.id && c.status !== "veraltet"));
-  let n = 0; for (const [i, t] of todo.entries()) { progress(`Karteikarten für „${t.title}“ (${i + 1}/${todo.length}) …`); n += (await generateCards(t)).created; }
+  let n = 0; await pool(todo, async (t) => { const r = await generateCards(t); n += r.created; }, progress, "Karteikarten");
   return n;
 }
-const needsScan = (f) => !f.topicsDone || (aiAvailable() && !f.topicsByAI);
+const needsScan = (f) => !f.topicsDone || f.topicsFrom !== "headings" || (aiAvailable() && !f.topicsByAI);
 // Lernplan einer Klausur: alle neuen/geänderten Skripte durch die KI, veraltete Karten neu erzeugen
 async function buildSubjectPlan(name, progress) {
   const files = filesOfSubject(name).filter(needsScan);
-  for (const [i, f] of files.entries()) { progress(`${label(name)}: lese ${nameOf(f)} (${i + 1}/${files.length}) …`); await analyzeFile(f); }
-  if (aiAvailable()) for (const t of topicsOfSubject(name)) if (S.cards.some((c) => c.topicId === t.id && c.status === "veraltet")) {
-    progress(`Erzeuge Karten für „${t.title}“ neu …`); await generateCards(t);
-  }
+  await pool(files, analyzeFile, progress, `${label(name)}: Skripte gelesen`);
+  const stale = aiAvailable() ? topicsOfSubject(name).filter((t) => S.cards.some((c) => c.topicId === t.id && c.status === "veraltet")) : [];
+  if (stale.length) await pool(stale, generateCards, progress, "Veraltete Karteikarten neu erstellt");
   return files.length;
 }
 
@@ -780,7 +867,8 @@ async function syncMoodle(progress = setProgress) {
   for (const [i, r] of wanted.entries()) {
     const remoteKey = r.fileurl.split("?")[0];
     const known = S.files.find((f) => f.remoteKey === remoteKey);
-    if (known && known.timemodified === r.timemodified) {
+    const hasHeadings = (S.slides[known?.id] || []).some((s) => s.heading && s.headingChecked);   // ältere Version ohne Überschriften: neu einlesen
+    if (known && known.timemodified === r.timemodified && hasHeadings) {
       if (known.node !== r.node || known.order !== r.order || known.title !== r.title) { Object.assign(known, { node: r.node, order: r.order, title: r.title }); await Store.put("files", known.id, known); }
       rep.unverändert++; continue;
     }
@@ -889,31 +977,66 @@ function freeSlots(start, end, av, busy, minutes) {
   }
   return slots.sort((x, y) => x[0] - y[0]);
 }
+// Lernplan: Themen der Reihe nach in freie Zeitfenster, frühste Prüfung zuerst.
+// Reicht die Zeit nicht, wird verdichtet: erst kürzere Einheiten pro Thema, dann zusätzlich Zeit außerhalb deiner Lernzeiten (8 bis 22 Uhr).
+const SQUEEZE = [1, 0.75, 0.6, 0.45, 0.35, 0.25];
+const MIN_TOPIC = 10;
 function buildPlan(now = new Date()) {
   now = new Date(now); now.setSeconds(0, 0); now.setMinutes(Math.ceil(now.getMinutes() / 15) * 15);
-  const queues = new Map(), exams = new Map(), noExam = [];
+  const open = new Map(), exams = new Map(), noExam = [];
   for (const name of subjectNames()) {
-    const open = topicsOfSubject(name).filter((t) => !t.done);
-    if (!open.length) continue;
+    const list = topicsOfSubject(name).filter((t) => !t.done);
+    if (!list.length) continue;
     const ex = examOfSubject(name, now);
     if (!ex || ex.date <= now) { noExam.push(name); continue; }
-    exams.set(name, ex.date); queues.set(name, open.map((t) => ({ topic: t, rest: t.minutes })));
+    exams.set(name, ex.date); open.set(name, list);
   }
-  const sessions = [];
-  if (queues.size) {
-    const last = new Date(Math.max(...exams.values()));
-    const busy = S.calendar.events.filter((e) => e.type !== "deadline").map((e) => [new Date(e.start), new Date(e.end)]);
-    for (const [s, e] of freeSlots(now, last, parseAvailability(S.settings.availability), busy, Math.max(15, +S.settings.sessionMinutes || 60))) {
-      const cands = [...queues.keys()].filter((c) => queues.get(c).length && e <= exams.get(c));
-      if (!cands.length) continue;
-      const c = cands.sort((a, b) => exams.get(a) - exams.get(b))[0];   // Fach mit der frühesten Prüfung zuerst
-      const item = queues.get(c)[0]; const len = Math.min(item.rest, Math.round((e - s) / 6e4));
-      sessions.push({ subject: c, topic: item.topic, start: s, end: new Date(+s + len * 6e4) });
-      item.rest -= len; if (item.rest <= 0) queues.get(c).shift();
+  const level = new Map([...open.keys()].map((c) => [c, 0])), extra = new Set();
+  const busy = S.calendar.events.filter((e) => e.type !== "deadline").map((e) => [new Date(e.start), new Date(e.end)]);
+  const sessLen = Math.max(15, +S.settings.sessionMinutes || 60);
+  const slotCache = {};
+  const slotsFor = (intensive) => {
+    if (!open.size) return [];
+    const key = intensive ? "x" : "n"; if (slotCache[key]) return slotCache[key];
+    const av = parseAvailability(intensive ? DAYS.map((d) => `${d} 08:00-22:00`).join("\n") : S.settings.availability);
+    return (slotCache[key] = freeSlots(now, new Date(Math.max(...exams.values())), av, busy, sessLen));
+  };
+  const schedule = () => {
+    const queues = new Map([...open].map(([c, list]) => [c, list.map((t) => ({ topic: t, rest: Math.max(MIN_TOPIC, Math.round(t.minutes * SQUEEZE[level.get(c)])) }))]));
+    const sessions = [];
+    const intensive = extra.size > 0;
+    for (const [s0, e] of slotsFor(intensive)) {
+      let s = s0;
+      while (e - s >= 5 * 6e4) {   // ein Zeitfenster kann mehrere kurze Themen aufnehmen
+        const cands = [...queues.keys()].filter((c) => queues.get(c).length && e <= exams.get(c) && (!intensive || extra.has(c) || inNormal(s)));
+        if (!cands.length) break;
+        const c = cands.sort((a, b) => exams.get(a) - exams.get(b))[0];
+        const item = queues.get(c)[0], len = Math.min(item.rest, Math.round((e - s) / 6e4));
+        sessions.push({ subject: c, topic: item.topic, start: s, end: new Date(+s + len * 6e4) });
+        item.rest -= len; if (item.rest <= 0) queues.get(c).shift();
+        s = new Date(+s + len * 6e4);
+      }
     }
+    return { sessions, queues };
+  };
+  const normalAv = parseAvailability(S.settings.availability);
+  const inNormal = (d) => (normalAv[(d.getDay() + 6) % 7] || []).some(([a, b]) => { const m = d.getHours() * 60 + d.getMinutes(), [ah, am] = a.split(":").map(Number), [bh, bm] = b.split(":").map(Number); return m >= ah * 60 + am && m < bh * 60 + bm; });
+  let res = schedule();
+  for (let guard = 0; guard < 20; guard++) {
+    const late = [...res.queues].filter(([, q]) => q.length).map(([c]) => c);
+    if (!late.length) break;
+    let changed = false;
+    for (const c of late) {
+      if (level.get(c) < SQUEEZE.length - 1) { level.set(c, level.get(c) + 1); changed = true; }
+      else if (!extra.has(c)) { extra.add(c); level.set(c, 1); changed = true; }
+    }
+    if (!changed) break;
+    res = schedule();
   }
-  const unplanned = new Map(); for (const [c, q] of queues) if (q.length) unplanned.set(c, q.map((i) => i.topic));
-  return { sessions, unplanned, noExam };
+  const unplanned = new Map(); for (const [c, q] of res.queues) if (q.length) unplanned.set(c, q.map((i) => i.topic));
+  const squeezed = new Map();
+  for (const c of open.keys()) if (level.get(c) > 0 || extra.has(c)) squeezed.set(c, { factor: SQUEEZE[level.get(c)], extra: extra.has(c) });
+  return { sessions: res.sessions, unplanned, noExam, squeezed };
 }
 
 // ================================================================== Ansichten
@@ -996,7 +1119,10 @@ function viewSubject(name, now, plan, byTopic) {
       topics.length && noCards ? h("button", { class: "ghost", onclick: () => run("Erstelle Karteikarten …", async () => { const n = await cardsForSubject(name, setProgress); toast(`${n} Karteikarten erstellt.`); }) }, `Karteikarten für ${noCards === topics.length ? "alle" : "die restlichen"} Themen erstellen`) : null,
       live ? h("a", { class: "btn", href: "#lernen-" + encodeURIComponent(name) }, `Alle Karteikarten lernen (${live})`) : null));
   }
-  if (plan.unplanned.has(name)) box.append(h("div", { class: "notice bad" }, `${plan.unplanned.get(name).length} Themen passen nicht mehr vor die Prüfung. Trag unter `, h("a", { href: "#einstellungen" }, "Einstellungen"), " mehr Lernzeiten ein."));
+  const sq = plan.squeezed.get(name);
+  if (plan.unplanned.has(name)) box.append(h("div", { class: "notice bad" }, `Die Prüfung ist so nah, dass ${plan.unplanned.get(name).length} Themen auch mit Lernen von 8 bis 22 Uhr nicht mehr reinpassen. Konzentrier dich auf die eingeplanten Themen oder hake bekannte Themen als erledigt ab.`));
+  else if (sq) box.append(h("div", { class: "notice" }, `Die Zeit bis zur Prüfung ist knapp, deshalb hat Jarvis verdichtet: Jedes Thema bekommt etwa ${Math.round(sq.factor * 100)} % der geschätzten Zeit` +
+    (sq.extra ? ", und es wird zusätzlich außerhalb deiner Lernzeiten gelernt (zwischen 8 und 22 Uhr, freie Termine)." : ", mehrere Themen pro Lerneinheit.") + " Mehr Lernzeiten unter Einstellungen machen den Plan entspannter."));
   if (topics.length && !ex) box.append(h("div", { class: "notice" }, "Diese Klausur steht nicht mehr im Kalender. Ordne die Kurse unter ", h("a", { href: "#auswahl" }, "Kurse wählen"), " neu zu."));
   for (const t of topics) {
     const f = fileOf(t.fid), cards = S.cards.filter((c) => c.topicId === t.id), sess = byTopic.get(t.id) || [];
@@ -1005,9 +1131,18 @@ function viewSubject(name, now, plan, byTopic) {
         h("span", { class: "row" }, t.done ? h("span", { class: "chip ok" }, "erledigt") : sess.length ? h("span", { class: "chip accent" }, `${fmtDay(sess[0].start)}, ${fmtTime(sess[0].start)}–${fmtTime(sess[sess.length - 1].end)}`) : null,
           cards.some((c) => c.status === "veraltet") ? h("span", { class: "chip bad" }, "Karten veraltet") : null)),
       h("div", { class: "small" }, t.summary),
-      h("div", { class: "small muted" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · ${t.minutes} min · `, h("a", { href: "#thema-" + t.id }, cards.length ? `${cards.length} Karteikarten lernen` : "Karteikarten erstellen"))));
+      h("div", { class: "small muted" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · `, pageLink(t, f), pageLink(t, f) ? " · " : "", `${t.minutes} min · `, h("a", { href: "#thema-" + t.id }, cards.length ? `${cards.length} Karteikarten lernen` : "Karteikarten erstellen"))));
   }
   return box;
+}
+
+// Link „PDF S. N“: öffnet das Skript aus Moodle direkt auf der ersten Seite des Themas
+function pageLink(t, f) {
+  const r = f?.remoteKey && /\.pdf$/i.test(f.filename) ? S.remote.find((x) => rkey(x) === f.remoteKey) : null;
+  if (!r || !t.slides.length) return null;
+  const page = t.slides[0];
+  return h("a", { class: "page-link", href: `${f.remoteKey}#page=${page}`, "data-page": page, title: `${nameOf(f)} auf Seite ${page} öffnen`,
+    onclick: (e) => { e.preventDefault(); openRemote(r, "view", page); } }, `PDF S. ${page}`);
 }
 
 // ---------- Kurse wählen (Ordnerbaum aus Moodle) und Klausuren zuordnen
@@ -1019,12 +1154,12 @@ function examSelect(id, value, inherited, aria, onPick, allowNew = true) {
     ...examChoices().map((e) => h("option", { value: e.uid, selected: value === e.uid }, `${fmtDay(new Date(e.start))} · ${e.title}`)),
     allowNew ? h("option", { value: "__new" }, "+ Neue Klausur anlegen …") : null);
 }
-async function openRemote(r, mode) {   // Datei direkt aus Moodle ansehen oder speichern
+async function openRemote(r, mode, page) {   // Datei direkt aus Moodle ansehen (optional auf Seite page) oder speichern
   const w = mode === "view" ? window.open("", "_blank") : null;   // sofort öffnen, sonst blockiert der Browser das Fenster
   try {
     setProgress(`Lade ${r.filename} …`);
     const file = await Moodle.download(r.fileurl, r.filename), url = URL.createObjectURL(file);
-    if (w) w.location.href = url;
+    if (w) w.location.href = url + (page ? "#page=" + page : "");
     else { const a = h("a", { href: url, download: r.filename }); document.body.append(a); a.click(); a.remove(); }
     setTimeout(() => URL.revokeObjectURL(url), 120000);
   } catch (e) { w?.close(); toast(e.message); }
@@ -1146,7 +1281,7 @@ function viewTopic(id) {
   const sessions = buildPlan().sessions.filter((s) => s.topic.id === id);
   const out = [h("section", { class: "panel" }, h("div", { class: "small" }, h("a", { href: "#plan" }, "Lernplan"), " · ", label(subject)),
     h("h1", {}, t.title), h("p", { style: "margin:0" }, t.summary),
-    h("div", { class: "muted small" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · ${t.minutes} min`),
+    h("div", { class: "muted small" }, `Skript: ${nameOf(f)}, ${unitOf(f)} ${ranges(t.slides)} · ${t.minutes} min `, pageLink(t, f)),
     sessions.length ? h("div", { class: "small muted" }, "Geplant: " + sessions.map((s) => `${fmtDT(s.start)}–${fmtTime(s.end)}`).join(", ")) : null,
     h("div", { class: "row" },
       h("button", { onclick: () => run(`Erstelle Karteikarten für „${t.title}“ …`, async () => { const r = await generateCards(t); toast(`${r.created} Karteikarten erstellt${r.skipped ? `, ${r.skipped} ohne gültige Quelle verworfen` : ""}.`); }) },
@@ -1321,6 +1456,17 @@ function viewSettings() {
 }
 
 // ---------- KI-Einstellungen
+function geminiModelSelect() {
+  let list = []; try { list = JSON.parse(localStorage.getItem("jarvis-gemini-models") || "[]"); } catch {}
+  const cur = Secrets.get("model-gemini"), auto = Secrets.get("auto-model-gemini");
+  if (cur && !list.includes(cur)) list.unshift(cur);
+  return h("label", {}, "Modell",
+    h("select", { id: "model-gemini" },
+      h("option", { value: "" }, "Automatisch (empfohlen)" + (auto ? `: gerade ${auto}` : "")),
+      ...list.map((m) => h("option", { value: m, selected: m === cur }, m + (/lite/.test(m) ? " (schneller, schlichter)" : "")))),
+    h("span", { class: "small muted", style: "text-transform:none;letter-spacing:normal;font-family:var(--font-body)" },
+      list.length ? "Ist ein Modell überlastet oder sein kostenloses Limit erreicht, wechselt Jarvis von selbst zum nächsten." : "Die Liste der Modelle erscheint nach dem ersten „Speichern und testen“."));
+}
 let aiTab = null;
 function viewAISettings() {
   const cur = aiProvider(); aiTab ||= cur;
@@ -1332,7 +1478,7 @@ function viewAISettings() {
         h("li", {}, "„API-Schlüssel erstellen“ (Create API key) klicken. Keine Kreditkarte nötig."),
         h("li", {}, "Schlüssel kopieren, hier einfügen, „Speichern und testen“.")),
       field("key-gemini", "Gemini-API-Schlüssel", { type: "password", placeholder: "AIza…" }),
-      field("model-gemini", "Modell (leer lassen = Jarvis nimmt das neueste kostenlose Flash-Modell)", { placeholder: Secrets.get("auto-model-gemini") || "automatisch" }),
+      geminiModelSelect(),
       h("div", { class: "notice small" }, "Kostenlos mit Limits pro Minute und pro Tag. Bei vielen Skripten wartet Jarvis automatisch kurz. Im kostenlosen Tarif darf Google deine Eingaben (also die Folientexte) zur Verbesserung seiner Produkte nutzen, auch Menschen können sie lesen.")],
     openrouter: [h("ol", { class: "steps small" },
         h("li", {}, "Auf ", link("https://openrouter.ai/settings/keys", "openrouter.ai"), " kostenlos registrieren."),
@@ -1354,13 +1500,13 @@ function viewAISettings() {
   };
   const ids = { gemini: ["key-gemini", "model-gemini"], openrouter: ["key-openrouter", "model-openrouter"], ollama: ["ollama-url", "model-ollama"], claude: ["apikey"] }[aiTab];
   const save = () => run("Teste die KI …", async () => {
-    for (const id of ids) Secrets.set(id, $("#" + id).value.trim());
+    for (const id of ids) Secrets.set(id, ($("#" + id)?.value || "").trim());
     if (aiTab === "gemini") Secrets.set("auto-model-gemini", "");
     Secrets.set("ai-provider", aiTab); await setupAI();
     if (!aiAvailable()) throw new Error("Bitte zuerst den Schlüssel eintragen.");
-    const r = await ai.json('Antworte nur mit diesem JSON: {"ok": true}');
+    const r = await ai.json('Antworte nur mit diesem JSON: {"ok": true}', { quick: true, timeout: 45000 });
     if (!r || r.ok !== true) throw new Error("Die KI antwortet, aber nicht im erwarteten Format. Probier ein anderes Modell.");
-    toast(`KI verbunden: ${AI_PROVIDERS[aiTab]}` + (aiTab === "gemini" ? ` (${Secrets.get("model-gemini") || Secrets.get("auto-model-gemini")})` : "") + ".", 7000);
+    toast(`KI verbunden: ${AI_PROVIDERS[aiTab]}` + (aiTab === "gemini" ? ` (antwortet mit ${Secrets.get("auto-model-gemini")}${Secrets.get("model-gemini") && Secrets.get("model-gemini") !== Secrets.get("auto-model-gemini") ? `, ${Secrets.get("model-gemini")} war überlastet` : ""})` : "") + ".", 7000);
   });
   return h("section", { class: "panel" }, h("h2", {}, "KI für Themen, Zusammenfassungen und Karteikarten"),
     h("div", {}, h("span", { class: "chip " + (aiAvailable() ? "ok" : "warn") }, aiAvailable() ? "KI bereit: " + AI_PROVIDERS[cur] : "keine KI eingerichtet")),
