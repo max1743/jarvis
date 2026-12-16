@@ -5,7 +5,7 @@
 window.JARVIS_TEST_AI = {
   name: "Test-KI",
   json: async (prompt) => {
-    const given = prompt.match(/<themen>([\s\S]*?)<\/themen>/);
+    const given = prompt.match(/<themen>(\[[\s\S]*?\])<\/themen>/);
     if (given) {   // App gibt die Themen vor: nur Zusammenfassung, Lernzeit und skip
       const list = JSON.parse(given[1]);
       return { topics: list.map((t, i) => ({ id: t.id, skip: i === 0 || /agenda|gliederung|overview/i.test(t.heading),
