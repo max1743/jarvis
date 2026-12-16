@@ -12,7 +12,11 @@ const subjectNames = () => ["SLC"], topicsOfSubject = () => TOPICS, examOfSubjec
 eval(code);
 const DEFAULT_AV = html.match(/availability: "(.*?)",/)[1].replace(/\\n/g, "\n");
 const NOW = new Date(2026, 11, 7, 12, 0);                     // Monday 7 Dec 2026, 12:00 (local time)
-const saveField = (v) => Math.max(15, +v || 60);               // same expression as the "Speichern" button in Einstellungen
+// The expression the "Speichern" button in Einstellungen uses for the session length, read from the HTML file itself
+const SAVE_EXPR = html.match(/sessionMinutes: (.*?), examWords: ew\.value/)[1];
+const helper = html.match(/function sessionLength\([^]*?\n}/);              // helper exists from the F-01 fix on
+const saveField = eval(`(() => { ${helper ? helper[0] : ""}\n return (v) => { const len = { value: v }; return ${SAVE_EXPR}; }; })()`);
+console.log("save expression:", SAVE_EXPR);
 function plan(x, yHours) {
   S.settings = { availability: DEFAULT_AV, sessionMinutes: saveField(x) };
   TOPICS = Array.from({ length: 8 }, (_, i) => ({ id: i, minutes: 60, done: false }));   // 8 open topics x 60 min
